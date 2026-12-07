@@ -1,0 +1,22 @@
+async(page)=>{
+ const result={};const article=page.locator('.article-container');await article.waitFor();
+ const all=page.locator('[data-expand-all-code]');await all.waitFor({state:'visible'});
+ const controls=article.locator('pre[data-code-controls-ready="1"]');result.blocks=await controls.count();
+ result.initialHidden=await controls.evaluateAll(nodes=>nodes.every(n=>n.querySelector('code').hidden));if(!result.initialHidden||result.blocks<10)throw Error('Default collapse');
+ result.order=await all.evaluate(n=>n.previousElementSibling?.hasAttribute('data-reading-zen'));if(!result.order)throw Error('Bulk control placement');
+ await all.click();if(!await controls.evaluateAll(nodes=>nodes.every(n=>!n.querySelector('code').hidden)))throw Error('Not all expanded');
+ await all.click();if(!await controls.evaluateAll(nodes=>nodes.every(n=>n.querySelector('code').hidden)))throw Error('Not all collapsed');
+ await controls.first().locator('.code-toggle-btn').click();if(await controls.first().locator('code').evaluate(n=>n.hidden))throw Error('Individual toggle');
+ await all.click();if(!await controls.evaluateAll(nodes=>nodes.every(n=>!n.querySelector('code').hidden)))throw Error('Mixed to all');
+ await all.click();
+ const tables=article.locator('table.org-museum-result-table');result.tables=await tables.count();if(result.tables<5)throw Error('Box output still plain');
+ const table=tables.filter({has:page.locator('th',{hasText:'days_since_update'})}).first();
+ result.sample=await table.evaluate(t=>{const rows=[...t.rows];return {rows:rows.length,headers:[...rows[0].cells].map(c=>c.textContent),values:[...rows[1].cells].map(c=>c.textContent),columns:rows.map(r=>[...r.cells].map(c=>c.getBoundingClientRect().x))}});
+ for(const row of result.sample.columns)for(let i=0;i<row.length;i++)if(Math.abs(row[i]-result.sample.columns[0][i])>.2)throw Error('Cell columns misaligned');
+ const layout=[];
+ for(const width of [360,768,1280,1440]){await page.setViewportSize({width,height:900});await all.scrollIntoViewIfNeeded();const box=await all.boundingBox();if(box.x<0||box.x+box.width>width||box.height<30)throw Error('Bulk bounds');layout.push({width,button:box});}
+ result.layout=layout;
+ await page.setViewportSize({width:1280,height:900});await all.scrollIntoViewIfNeeded();await page.screenshot({path:'output/table-font-20261206/actions-after.png'});
+ await table.scrollIntoViewIfNeeded();await page.screenshot({path:'output/table-font-20261206/table-after.png'});
+ return result;
+}

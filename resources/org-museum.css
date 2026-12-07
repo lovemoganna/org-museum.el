@@ -16948,3 +16948,9 @@ button, .museum-settings-segment-btn, .museum-theme-segment-btn, .pathway-step, 
   box-shadow: 0 12px 30px -2px color-mix(in srgb, var(--panel-shadow) 36%, transparent),
               0 0 18px 0 color-mix(in srgb, var(--museum-accent) 35%, transparent);
 }
+
+/* Result fallbacks and the Org-source view use one CJK/Latin cell grid. */
+pre.org-museum-results, pre.org-museum-results code, .museum-org-result-line { font-family: var(--font-org-table); font-variant-ligatures: none; font-kerning: none; letter-spacing: 0; word-spacing: 0; }
+.museum-reading-actions [data-expand-all-code][hidden] { display: none; }
+
+.org-museum-result-table :is(th, td) { white-space: pre-wrap; }

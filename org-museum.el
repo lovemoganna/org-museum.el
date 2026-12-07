@@ -3594,6 +3594,25 @@ its semicolon.  Keep the workaround local to exported HTML."
           (when (re-search-forward "</table>" nil t)
             (insert "</section>")))))))
 
+(defun org-museum--box-result-html (text)
+  "Render complete boxed query TEXT as native cells, ignoring padding only.
+TEXT is already escaped by Org. Refuse incomplete or ambiguous row shapes."
+  (let* ((lines (split-string (string-trim text) "\n"))
+         (rows (seq-filter (lambda (line) (string-match-p "^[ \t]*│.*│[ \t]*$" line)) lines))
+         (cells (mapcar (lambda (line) (mapcar #'string-trim (butlast (cdr (split-string (string-trim line) "│"))))) rows))
+         (columns (length (car cells))))
+    (when (and (> columns 0) (string-prefix-p "┌" (car lines))
+               (= columns (1+ (cl-count ?┬ (car lines))))
+               (string-prefix-p "└" (car (last lines)))
+               (seq-every-p (lambda (row) (= columns (length row))) cells)
+               (seq-every-p (lambda (line) (string-match-p "^[ \t]*[│┌├└].*[│┐┤┘][ \t]*$" line)) lines))
+      (let ((header (seq-some (lambda (line) (string-prefix-p "├" (string-trim-left line))) lines)))
+        (concat "<table class=\"org-museum-result-table\" aria-label=\"查询结果\">"
+                (when header
+                  (concat "<thead><tr>" (mapconcat (lambda (cell) (concat "<th scope=\"col\">" cell "</th>")) (pop cells) "") "</tr></thead>"))
+                "<tbody>" (mapconcat (lambda (row) (concat "<tr>" (mapconcat (lambda (cell) (concat "<td>" cell "</td>")) row "") "</tr>")) cells "")
+                "</tbody></table>")))))
+
 (defun org-museum--pp-normalize-plain-results ()
   "Preserve line breaks in plain Org results blocks.
 Only single-paragraph results are rewritten.  Rich results such as exported
@@ -3614,10 +3633,10 @@ tables retain their native markup."
         (delete-region begin end)
         (goto-char begin)
         (insert opening-tag
-                "<pre class=\"org-museum-results\" tabindex=\"0\" "
-                "aria-label=\"代码运行结果\"><code>"
-                result-text
-                "</code></pre></div>")))))
+                (or (org-museum--box-result-html result-text)
+                    (concat "<pre class=\"org-museum-results\" tabindex=\"0\" "
+                            "aria-label=\"代码运行结果\"><code>" result-text "</code></pre>"))
+                "</div>")))))
 
 (defun org-museum--page-for-file (org-file)
   "Return the indexed page matching ORG-FILE."

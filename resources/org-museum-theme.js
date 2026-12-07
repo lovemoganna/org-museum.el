@@ -31,8 +31,7 @@
     toggle.setAttribute('aria-label', '展开代码块');
     toggle.setAttribute('aria-expanded', 'false');
     toggle.setAttribute('aria-controls', code.id);
-    toggle.onclick = function () {
-      var expanded = code.hidden;
+    pre.museumSetCodeExpanded = function (expanded) {
       code.hidden = !expanded;
       pre.classList.toggle('org-museum-code-expanded', expanded);
       pre.classList.toggle('org-museum-code-collapsed', !expanded);
@@ -40,6 +39,7 @@
       toggle.setAttribute('aria-label', expanded ? '收起代码块' : '展开代码块');
       toggle.setAttribute('aria-expanded', String(expanded));
     };
+    toggle.onclick = function () { pre.museumSetCodeExpanded(code.hidden); if(window.orgMuseumSyncExpandAll)window.orgMuseumSyncExpandAll(); };
     var copy = document.createElement('button');
     copy.type = 'button'; copy.className = 'code-copy-btn'; copy.textContent = '复制';
     copy.setAttribute('aria-label', '复制代码');
@@ -68,7 +68,27 @@
     pre.insertBefore(label, code);
     pre.insertBefore(toggle, code);
     pre.insertBefore(copy, code);
+    if(window.orgMuseumAllCodeExpanded)pre.museumSetCodeExpanded(true);
+    if(window.orgMuseumSyncExpandAll)window.orgMuseumSyncExpandAll();
   };
+
+  window.orgMuseumSyncExpandAll = function () {
+    var article=document.querySelector('.article-container'),zen=document.querySelector('.museum-reading-actions [data-reading-zen]');
+    if(!article||!zen)return;
+    var button=document.querySelector('[data-expand-all-code]');
+    if(!button){button=document.createElement('button');button.type='button';button.dataset.expandAllCode='';zen.after(button);
+      button.addEventListener('click',function(){var expanded=button.getAttribute('aria-expanded')!=='true';window.orgMuseumAllCodeExpanded=expanded;article.querySelectorAll('pre.org-museum-code-block').forEach(function(pre){if(pre.museumSetCodeExpanded)pre.museumSetCodeExpanded(expanded);});document.querySelectorAll('.museum-org-block-container').forEach(function(block){if(block._setFolded)block._setFolded(!expanded);});window.orgMuseumSyncExpandAll();});}
+    var blocks=Array.from(article.querySelectorAll('pre.org-museum-code-block[data-code-controls-ready="1"]'));
+    if(article.classList.contains('is-org-syntax'))blocks=Array.from(document.querySelectorAll('.museum-org-block-container'));
+    var all=blocks.length>0&&blocks.every(function(pre){return pre._setFolded?!pre._isFolded:!pre.querySelector('code').hidden;});
+    button.hidden=!blocks.length;button.textContent=all?'全部折叠':'全部展开';button.setAttribute('aria-expanded',String(all));button.setAttribute('aria-label',all?'全部折叠代码块':'全部展开代码块');
+  };
+  function watchBulkCodeControls(){
+    window.orgMuseumSyncExpandAll();
+    if(typeof MutationObserver==='undefined'||!document.body)return;
+    var pending=false;new MutationObserver(function(records){if(pending||!records.some(function(r){return r.type==='childList'&&Array.from(r.addedNodes).some(function(n){return n.nodeType===1;});}))return;pending=true;queueMicrotask(function(){pending=false;window.orgMuseumSyncExpandAll();});}).observe(document.body,{childList:true,subtree:true});
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',watchBulkCodeControls,{once:true});else watchBulkCodeControls();
 
   var key = "org-museum-theme";
   var systemScheme = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;

@@ -242,6 +242,7 @@
           if (renderedDiv) renderedDiv.hidden = true;
         }
       }
+      if(window.orgMuseumSyncExpandAll)window.orgMuseumSyncExpandAll();
     }
     container._setFolded = setFolded;
 
@@ -320,6 +321,7 @@
       });
     }
 
+    if(window.orgMuseumAllCodeExpanded)setFolded(false);
     return container;
   }
 
@@ -539,7 +541,7 @@
         i++;
         while (i < rawLines.length && !/^\s*#\+end_/i.test(rawLines[i])) {
           var bBody = document.createElement('div');
-          bBody.className = 'museum-org-line museum-org-block-line';
+          bBody.className = 'museum-org-line museum-org-block-line' + (/^\s*#\+begin_results\b/i.test(line) ? ' museum-org-result-line' : '');
           bBody.innerHTML = escapeHtml(rawLines[i]);
           bufferEl.appendChild(bBody);
           i++;
@@ -793,7 +795,7 @@
 
       Array.from(article.children).forEach(function (child) {
         if (child === toolbar || child === source || child === title ||
-            child.matches('.museum-article-meta-disclosure,.museum-article-meta,.museum-article-toc-trigger')) return;
+            child.matches('.museum-article-meta-disclosure,.museum-article-meta,.museum-article-toc-trigger,.museum-reading-actions')) return;
         if (mode) {
           hidden.set(child, child.hidden);
           child.hidden = true;
@@ -803,6 +805,7 @@
       });
 
       if (!mode) hidden.clear();
+      if(window.orgMuseumSyncExpandAll)window.orgMuseumSyncExpandAll();
 
       if (mode && closest && idMap) {
         var line = idMap.get(closest.id);
