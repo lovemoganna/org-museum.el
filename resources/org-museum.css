@@ -341,8 +341,22 @@ html.museum-player-reserved:not(.museum-player-host) #main-scroll { padding-bott
   margin-bottom: 18px;
 }
 
-.museum-page-assets h2 {
+.museum-page-assets .museum-section-heading > .eyebrow {
+  display: none;
+}
+
+.museum-page-assets .museum-section-heading > h2 {
   margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.museum-page-assets .museum-asset-card {
+  text-decoration: none;
+}
+
+.museum-page-assets .museum-asset-card:is(:hover, :focus-visible) .museum-asset-name {
+  text-decoration: underline;
 }
 
 .museum-asset-list {
@@ -4227,14 +4241,31 @@ pre.org-museum-code-block.org-museum-code-expanded {
 
 .org-museum-nav {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 26px;
 }
 
 .org-museum-nav-links,
 .org-museum-nav-backlinks {
   display: grid;
-  grid-template-columns: 130px 1fr;
-  gap: 8px 20px;
+  grid-template-columns: 130px minmax(0, 1fr);
+  column-gap: 20px;
+}
+
+/* Older exports have direct links. Current exports wrap each pair in a row. */
+:is(.org-museum-nav-links, .org-museum-nav-backlinks) > :is(.org-museum-relation-row, a) {
+  grid-column: -2 / -1;
+}
+
+@media (max-width: 820px) {
+  .org-museum-nav-links,
+  .org-museum-nav-backlinks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.org-museum-nav-label {
+  align-self: center;
 }
 
 .org-museum-nav-label,
@@ -4245,9 +4276,8 @@ pre.org-museum-code-block.org-museum-code-expanded {
 }
 
 .org-museum-nav a {
-  grid-column: 2;
+  overflow-wrap: anywhere;
   padding: 4px 0;
-  border-bottom: 1px solid var(--rule-soft);
   color: var(--text-main);
   text-decoration: none;
 }
@@ -6311,9 +6341,12 @@ button.museum-tag-chip {
   border-bottom: 1px solid var(--museum-border-soft);
 }
 
-.org-museum-compare-link {
+.org-museum-nav .org-museum-compare-link {
+  white-space: nowrap;
+  text-align: center;
   padding: 4px 10px;
   border: 1px solid var(--museum-border-soft);
+  border-radius: var(--museum-radius-control, 4px);
   color: var(--museum-burgundy);
   font-size: 12px;
 }
