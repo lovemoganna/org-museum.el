@@ -45,12 +45,13 @@
     var dx = target.x - source.x, dy = target.y - source.y;
     var distance = Math.max(1, Math.hypot(dx, dy));
     var ux = dx / distance, uy = dy / distance;
-    var minDistance = 15;
+
     var relationFlow = flow(edge);
     var fromOffset = relationFlow.atStart ? 6 : 4;
     var toOffset = relationFlow.atEnd ? 6 : 4;
-    var from = Math.max(sourceRadius + fromOffset, minDistance);
-    var to = Math.max(targetRadius + toOffset, minDistance);
+    // Fixed 15px cutbacks leave floating arrows on small overview nodes.
+    var from = sourceRadius + Math.min(fromOffset, sourceRadius * .6);
+    var to = targetRadius + Math.min(toOffset, targetRadius * .6);
     if (from + to >= distance && distance > 2) {
       var scale = (distance * 0.85) / (from + to);
       from = Math.max(2, from * scale);

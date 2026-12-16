@@ -10,6 +10,13 @@ const match = html.match(/<script type="application\/json" id="graph-data">([^<]
 assert(match, 'the exported graph contains real Org data');
 const graph = JSON.parse(match[1]);
 
+test('overview arrows stay close to tiny dots without crossing their boundary', () => {
+  const route = edges.geometry({id:'ab', source:'a', target:'b'}, {x:0,y:0}, {x:48,y:0},
+    4, 4, 0, 'grid', 'straight');
+  assert(route.start.x > 4 && route.start.x <= 7);
+  assert(48 - route.end.x > 4 && 48 - route.end.x <= 7);
+});
+
 test('direction drives arrows and upstream/downstream consistently', () => {
   for (const [direction, from, to, start, end] of [
     ['forward', 'a', 'b', false, true],

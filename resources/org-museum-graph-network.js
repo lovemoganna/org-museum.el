@@ -23,8 +23,22 @@
     }).map(function (node) { return node.id; }));
   }
 
+  function graphTitle(name, compact, narrow) {
+    var title = (name || '未命名').trim();
+    // In bilingual series the topic often follows a repeated English prefix.
+    if (compact) {
+      var parts = title.split(/\s+·\s+|：/);
+      if (parts.length > 1 && !/[一-鿿]/.test(parts[0]) && /[一-鿿]/.test(parts[parts.length-1])) {
+        title = parts[parts.length-1].trim();
+      }
+    }
+    var chars = Array.from(title);
+    var limit = compact ? (narrow ? 7 : 11) : (narrow ? 16 : 28);
+    return chars.length > limit ? chars.slice(0, limit - 1).join('').trimEnd() + '…' : title;
+  }
+
   if (typeof window === 'undefined') {
-    if (typeof module !== 'undefined') module.exports = {recentNodeIds: recentNodeIds};
+    if (typeof module !== 'undefined') module.exports = {recentNodeIds: recentNodeIds, graphTitle: graphTitle};
     return;
   }
   if (!window.d3 || !document.getElementById('graph-data')) return;
@@ -352,7 +366,8 @@
       var availableW = Math.max(120, w - safePad * 2);
       var availableH = Math.max(120, h - safePad * 2);
       var fitScale = Math.min(availableW / bw, availableH / bh);
-      var scale = targetScale === 'fit' ? Math.max(0.12, Math.min(fitScale, 1.35)) : (targetScale != null ? targetScale : 0.75);
+      var scale = typeof targetScale === 'number' ? targetScale :
+        Math.max(.05, Math.min(fitScale, targetScale === 'fit' ? 1.35 : 1));
       var visualCenterX = w / 2, visualCenterY = h / 2;
       var tx = visualCenterX - centerX * scale;
       var ty = visualCenterY - centerY * scale;
@@ -577,10 +592,8 @@
     function endpoint(value) { return value && typeof value === 'object' ? value.id : value; }
     function edgeSource(edge) { return endpoint(edge.source); }
     function edgeTarget(edge) { return endpoint(edge.target); }
-    function shortName(name) {
-      var chars = Array.from(name || '未命名');
-      var limit = window.innerWidth <= 600 ? 12 : 28;
-      return chars.length > limit ? chars.slice(0, limit - 1).join('') + '…' : chars.join('');
+    function shortName(name, compact) {
+      return graphTitle(name, compact, window.innerWidth < 600);
     }
     function color(node) {
       return window.orgMuseumCategoryColor ? window.orgMuseumCategoryColor(node.group) : 'var(--museum-node-fill)';
@@ -929,6 +942,16 @@
       }
       return filtered.filter(function (node) { return allowed.has(node.id); });
     }
+    function screenRadius(node, scale) {
+      return Math.max(isNodeRoot(node) ? 7 : 4, radius(node) * scale);
+    }
+    function positionNodeTooltip(tt, event, element) {
+      var rect = event.type === 'focus' ? element.querySelector('.graph-node-dot').getBoundingClientRect() : null;
+      var x = rect ? rect.right : event.clientX, y = rect ? rect.bottom : event.clientY;
+      var w = tt.offsetWidth, h = tt.offsetHeight;
+      tt.style.left = Math.max(8, x + w + 22 <= innerWidth ? x + 14 : x - w - 14) + 'px';
+      tt.style.top = Math.max(8, y + h + 22 <= innerHeight ? y + 14 : y - h - 14) + 'px';
+    }
     function refreshFocusLabels() {
       if (settleTimer == null) {
         placeLabels(true);
@@ -945,7 +968,7 @@
       activeNodes.forEach(function (node) {
         var p = project(node), s = dimension === '2d' ? transform.k : Math.max(.55, Math.min(1.55, p.scale));
         centers.set(node.id, {x:dimension === '2d' ? transform.applyX(p.x) : p.x,
-          y:dimension === '2d' ? transform.applyY(p.y) : p.y, r:radius(node)*s, scale:s});
+          y:dimension === '2d' ? transform.applyY(p.y) : p.y, r:screenRadius(node,s), scale:s});
       });
       function intersectsLine(a, b, box) {
         var lo=0,hi=1,dx=b.x-a.x,dy=b.y-a.y;
@@ -959,7 +982,15 @@
         return true;
       }
       nodeSelection.each(function (node) { entries.push({node:node, element:this}); });
-      entries.sort(function (a,b) { return Number(isNodeRoot(b.node))-Number(isNodeRoot(a.node)) || (b.node.degree||0)-(a.node.degree||0) || String(a.node.id).localeCompare(String(b.node.id)); });
+      function priority(node) {
+        if (node.id === hoveredNodeId) return 3;
+        if (node.id === selectedNodeId) return 2;
+        return isNodeRoot(node) ? 1 : 0;
+      }
+      entries.sort(function (a,b) {
+        return priority(b.node)-priority(a.node) || (b.node.degree||0)-(a.node.degree||0) ||
+          String(a.node.id).localeCompare(String(b.node.id));
+      });
       var width = canvas.clientWidth, height = canvas.clientHeight;
       var lines = activeLinks.map(function (edge) {
         var a = centers.get(edgeSource(edge)), b = centers.get(edgeTarget(edge));
@@ -977,9 +1008,22 @@
       entries = entries.filter(function (entry) {
         var node = entry.node;
         entry.text = d3.select(entry.element).select('.graph-node-title');
-        var show = node.id === selectedNodeId || node.id === hoveredNodeId ||
-          scale >= .65 || (node.degree || 0) > (scale < .35 ? 2 : 0);
+        var center = centers.get(node.id), s = center.scale;
+        var show = center.x >= 0 && center.x <= width && center.y >= 0 && center.y <= height;
+        var dotScale = center.r / (radius(node) * s);
+        d3.select(entry.element).selectAll('circle:not(.graph-node-degree-circle)')
+          .attr('transform', dotScale > 1 ? 'scale(' + dotScale + ')' : null);
         entry.text.style('display', show ? null : 'none');
+        if (show) {
+          // Convert screen pixels to SVG units so overview labels stay legible.
+          var size = isNodeRoot(node) ? 15 : 13;
+          var title = graphTitle(node.name, scale < .55, width < 600);
+          if (isNodeRoot(node) && scale < .55) {
+            title = graphTitle((node.name || '').split(/：| · /)[0], true, width < 600);
+          }
+          if (entry.text.node().textContent !== title) entry.text.text(title);
+          entry.text.style('font-size', size / s + 'px').style('stroke-width', 3.5 / s + 'px');
+        }
         return show;
       });
       entries.forEach(function (entry) {
@@ -989,7 +1033,7 @@
       entries.forEach(function (entry) {
           var node=entry.node, text=entry.text;
           var p=centers.get(node.id), s=p.scale;
-          var w=entry.measured*s, h=18*s, gap=10*s, r=p.r;
+          var w=entry.measured*s, h=isNodeRoot(node)?21:18, gap=5, r=p.r;
           var candidates=[
             {side:'south',x:p.x-w/2,y:p.y+r+gap},
             {side:'north',x:p.x-w/2,y:p.y-r-gap-h},
@@ -1000,18 +1044,25 @@
             {side:'north-east',x:p.x+r*.7+gap,y:p.y-r*.7-gap-h},
             {side:'north-west',x:p.x-r*.7-gap-w,y:p.y-r*.7-gap-h}
           ];
+          if (priority(node)) {
+            // A hub can be surrounded on all sides. Try offset captions as well.
+            [-h, h].forEach(function (offset) {
+              candidates.push({side:'left-offset',x:p.x-r-gap-w,y:p.y-h/2+offset},
+                {side:'right-offset',x:p.x+r+gap,y:p.y-h/2+offset});
+            });
+          }
           var best=null,bestCost=Infinity;
           candidates.forEach(function (box,index) {
             box.width=w;box.height=h;box.id=node.id;
             var cost=index*.4-(box.side===node._labelSide ? .25 : 0);
-            if(box.x<4 || box.y<4 || box.x+w>width-4 || box.y+h>height-4)cost+=2000;
+            if(box.x<4 || box.y<4 || box.x+w>width-4 || box.y+h>height-4)return;
             centers.forEach(function (center,id) {
               if(id===node.id)return;
               var dx=Math.max(box.x-center.x,0,center.x-box.x-w),dy=Math.max(box.y-center.y,0,center.y-box.y-h);
-              if(Math.hypot(dx,dy)<center.r+5)cost+=800;
+              if(Math.hypot(dx,dy)<center.r+3)cost+=10000;
             });
             nodeLabelBoxes.forEach(function (other) {
-              if(box.x<other.x+other.width+5 && box.x+w+5>other.x && box.y<other.y+other.height+4 && box.y+h+4>other.y)cost+=1200;
+              if(box.x<other.x+other.width+5 && box.x+w+5>other.x && box.y<other.y+other.height+4 && box.y+h+4>other.y)cost=Infinity;
             });
             lines.forEach(function (line) {
               if (!line.samples) {
@@ -1028,6 +1079,12 @@
             });
             if(cost<bestCost){best=box;bestCost=cost;}
           });
+          // Never stack titles. Less important labels reappear as space opens up.
+          if (!best || (bestCost >= 10000 && priority(node) < 2)) {
+            text.style('display', 'none');
+            if (previousBoxes.has(node.id)) changed=true;
+            return;
+          }
           node._labelSide=best.side;
           var previous=previousBoxes.get(node.id);
           if(!previous || previous.side!==best.side || Math.abs(previous.x-best.x)>.5 || Math.abs(previous.y-best.y)>.5 || Math.abs(previous.width-best.width)>.5)changed=true;
@@ -1381,7 +1438,7 @@
         var scale = dimension === '2d' ? transform.k : Math.max(.55, Math.min(1.55, projection.scale));
         points.set(node.id, dimension === '2d' ? {x: transform.applyX(projection.x),
           y: transform.applyY(projection.y)} : projection);
-        radii.set(node.id, radius(node) * scale);
+        radii.set(node.id, screenRadius(node, scale));
       });
       if (labelsOnly) { placeEdgeLabels(points, radii); return; }
       clearTimeout(settleTimer);
@@ -1685,15 +1742,13 @@
           if (tTitle) tTitle.textContent = tierLabel + ' ' + node.name;
           if (tMeta) tMeta.textContent = (node.group || '未分类') + ' · ' + (node.degree || 0) + ' 条关系' +
             (node.tags && node.tags.length ? ' · #' + node.tags.join(' #') : '');
-          tt.style.left = Math.min(window.innerWidth - 260, Math.max(10, event.clientX + 14)) + 'px';
-          tt.style.top = Math.min(window.innerHeight - 80, Math.max(10, event.clientY + 14)) + 'px';
+          positionNodeTooltip(tt, event, this);
           tt.classList.add('is-visible');
         })
         .on('mousemove', function (event) {
           var tt = document.getElementById('graph-tooltip');
           if (!tt || !tt.classList.contains('is-visible')) return;
-          tt.style.left = Math.min(window.innerWidth - 260, Math.max(10, event.clientX + 14)) + 'px';
-          tt.style.top = Math.min(window.innerHeight - 80, Math.max(10, event.clientY + 14)) + 'px';
+          positionNodeTooltip(tt, event, this);
         })
         .on('mouseleave blur', function () {
           hoveredNodeId = '';
@@ -1959,8 +2014,12 @@
             var nameBtn = document.createElement('button');
             nameBtn.type = 'button';
             nameBtn.className = 'graph-neighbour-target';
-            nameBtn.innerHTML = '<span class="graph-neighbour-dir">' + (isOutgoing ? '→' : '←') + '</span> ' +
-                                '<span class="graph-neighbour-name">' + other.name + '</span>';
+            var arrow = document.createElement('span'), label = document.createElement('span');
+            arrow.className = 'graph-neighbour-dir';
+            arrow.textContent = isOutgoing ? '→' : '←';
+            label.className = 'graph-neighbour-name';
+            label.textContent = other.name;
+            nameBtn.append(arrow, label);
             nameBtn.title = '聚焦笔记：' + other.name;
             nameBtn.addEventListener('click', function () { showNode(other); });
             var edgeBadge = document.createElement('button');
@@ -2266,17 +2325,17 @@
       if (!activeNodes.length) return;
       var w = canvas.clientWidth || 900, h = canvas.clientHeight || 700;
       if (dimension === '3d') {
-        if (targetScale === 'fit') {
-          var projected = activeNodes.map(project);
-          var pxs = projected.map(function (p) { return p.x; });
-          var pys = projected.map(function (p) { return p.y; });
-          var minPX = Math.min.apply(null, pxs), maxPX = Math.max.apply(null, pxs);
-          var minPY = Math.min.apply(null, pys), maxPY = Math.max.apply(null, pys);
-          var spreadX = Math.max(1, maxPX - minPX);
-          var spreadY = Math.max(1, maxPY - minPY);
-          camera.zoom = Math.max(.2, Math.min(1.5, (w - 180) / spreadX, (h - 140) / spreadY));
-        } else {
-          camera.zoom = targetScale != null ? targetScale : 0.75;
+        if (typeof targetScale === 'number') camera.zoom = targetScale;
+        else {
+          // Perspective can make the projected bounds asymmetric about the camera.
+          camera.zoom = 1;
+          var dx = 1, dy = 1;
+          activeNodes.forEach(function (node) {
+            var point = project(node);
+            dx = Math.max(dx, Math.abs(point.x - w / 2));
+            dy = Math.max(dy, Math.abs(point.y - h / 2));
+          });
+          camera.zoom = Math.max(.05, Math.min(1, (w/2 - 36)/dx, (h/2 - 36)/dy));
         }
         tick();
         updateZoomButtons();
@@ -2290,7 +2349,7 @@
     }
     function scaleView(factor) {
       if (dimension === '3d') {
-        camera.zoom = Math.max(.25, Math.min(4, camera.zoom * factor));
+        camera.zoom = Math.max(.05, Math.min(4, camera.zoom * factor));
         tick(true);
         updateZoomButtons();
       } else svg.transition().duration(200).call(zoom.scaleBy, factor);
@@ -2497,8 +2556,7 @@
     window.orgMuseumGraphNetwork.dimension = dimension;
     updateDimensionControls();
     updatePerspectivePresetButtons();
-    setGraph(embedded); showPrompt();
-    if (selectedNodeId) showNode(nodeById(selectedNodeId), false);
+    setGraph(embedded);
     if (view === 'triage') setView('triage', false);
     if (dimension === '3d') fit(true);
 

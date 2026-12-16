@@ -200,7 +200,16 @@ test('graph commandbar includes time filter contracts and CSS', () => {
   assert(datedNodes.length > 0, 'graph nodes contain created/modified dates');
 });
 
-const {recentNodeIds} = require('../resources/org-museum-graph-network.js');
+const {recentNodeIds, graphTitle} = require('../resources/org-museum-graph-network.js');
+
+test('overview labels distinguish bilingual topics while detail retains the original title', () => {
+  const title = 'Example · Queries · 分组与聚合';
+  assert.equal(graphTitle(title, true, false), '分组与聚合');
+  assert.equal(graphTitle(title, false, false), title);
+  assert.equal(graphTitle('主题：附录', true, true), '主题：附录');
+  assert.equal(graphTitle('English title', true, true), 'Englis…');
+  assert.equal(graphTitle('笔记📚', true, true), '笔记📚');
+});
 
 test('graph time filter partitions real notes with a pinned clock', () => {
   const latest = Math.max(...graph.nodes.map(n => Number(n.created || n.modified) * 1000 || 0));
