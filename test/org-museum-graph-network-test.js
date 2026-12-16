@@ -202,6 +202,15 @@ test('graph commandbar includes time filter contracts and CSS', () => {
 
 const {recentNodeIds, graphTitle} = require('../resources/org-museum-graph-network.js');
 
+test('numbered series keep their distinguishing digits in compact labels', () => {
+  const names = ['Series 01｜执行基础与数据流', 'Series 02｜执行基础与数据流', 'Series 03：执行基础与数据流'];
+  for (const narrow of [true, false]) {
+    assert.equal(new Set(names.map(name => graphTitle(name, true, narrow))).size, names.length);
+  }
+  assert.equal(graphTitle(names[0], false, false), names[0]);
+  assert.equal(graphTitle('2026-12-16', true, false), '2026-12-16');
+});
+
 test('overview labels distinguish bilingual topics while detail retains the original title', () => {
   const title = 'Example · Queries · 分组与聚合';
   assert.equal(graphTitle(title, true, false), '分组与聚合');

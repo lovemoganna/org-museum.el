@@ -25,8 +25,10 @@
 
   function graphTitle(name, compact, narrow) {
     var title = (name || '未命名').trim();
-    // In bilingual series the topic often follows a repeated English prefix.
-    if (compact) {
+    // Preserve episode numbers before shortening repeated series prefixes.
+    var series = compact && title.match(/^.+?\s+(\d{1,4})\s*[｜|:：·—]\s*(.+)$/u);
+    if (series) title = series[1] + ' ' + series[2];
+    else if (compact) {
       var parts = title.split(/\s+·\s+|：/);
       if (parts.length > 1 && !/[一-鿿]/.test(parts[0]) && /[一-鿿]/.test(parts[parts.length-1])) {
         title = parts[parts.length-1].trim();
@@ -363,7 +365,9 @@
       var bw = Math.max(maxX - minX + marginX * 2, 80);
       var bh = Math.max(maxY - minY + marginY * 2, 80);
       var safePad = 32;
-      var availableW = Math.max(120, w - safePad * 2);
+      // Reserve room for outward-facing labels on the outermost nodes.
+      var labelPad = Math.min(86, w * .10);
+      var availableW = Math.max(120, w - labelPad * 2);
       var availableH = Math.max(120, h - safePad * 2);
       var fitScale = Math.min(availableW / bw, availableH / bh);
       var scale = typeof targetScale === 'number' ? targetScale :
@@ -740,14 +744,14 @@
       .attr('markerUnits', 'userSpaceOnUse')
       .attr('markerWidth', 8.2).attr('markerHeight', 8.2)
       .attr('orient', 'auto-start-reverse').append('path')
-      .attr('d', 'M0,-2.7L8.0,0L0,2.7L1.8,0Z').attr('fill', '#38bdf8');
+      .attr('d', 'M0,-2.7L8.0,0L0,2.7L1.8,0Z').attr('fill', 'var(--graph-upstream)');
 
     defs.append('marker').attr('id', 'network-arrow-downstream')
       .attr('viewBox', '0 -4 10 8').attr('refX', 8.8).attr('refY', 0)
       .attr('markerUnits', 'userSpaceOnUse')
       .attr('markerWidth', 8.2).attr('markerHeight', 8.2)
       .attr('orient', 'auto-start-reverse').append('path')
-      .attr('d', 'M0,-2.7L8.0,0L0,2.7L1.8,0Z').attr('fill', '#50fa7b');
+      .attr('d', 'M0,-2.7L8.0,0L0,2.7L1.8,0Z').attr('fill', 'var(--graph-downstream)');
 
     // Dot grid background plate: pans and zooms with content for immersive spatial depth
     var gridRect = root.append('rect')
@@ -787,6 +791,10 @@
       })
       .on('zoom', function (event) {
         if (event.sourceEvent) autoFitPending = false;
+        if (hoveredNodeId || hoveredEdgeId) {
+          clearGraphHover();
+          applyEdgeFocus();
+        }
         zoomScale = event.transform.k;
         root.attr('transform', event.transform);
         // Edges use screen coordinates. Apply the delta from the last route
@@ -982,10 +990,11 @@
         return true;
       }
       nodeSelection.each(function (node) { entries.push({node:node, element:this}); });
+      var neighbours = selectedNodeId && getAdjacentMap().get(selectedNodeId);
       function priority(node) {
         if (node.id === hoveredNodeId) return 3;
         if (node.id === selectedNodeId) return 2;
-        return isNodeRoot(node) ? 1 : 0;
+        return isNodeRoot(node) || (neighbours && neighbours.has(node.id)) ? 1 : 0;
       }
       entries.sort(function (a,b) {
         return priority(b.node)-priority(a.node) || (b.node.degree||0)-(a.node.degree||0) ||
@@ -1044,11 +1053,17 @@
             {side:'north-east',x:p.x+r*.7+gap,y:p.y-r*.7-gap-h},
             {side:'north-west',x:p.x-r*.7-gap-w,y:p.y-r*.7-gap-h}
           ];
-          if (priority(node)) {
+          if (priority(node) || scale < .55) {
             // A hub can be surrounded on all sides. Try offset captions as well.
             [-h, h].forEach(function (offset) {
               candidates.push({side:'left-offset',x:p.x-r-gap-w,y:p.y-h/2+offset},
                 {side:'right-offset',x:p.x+r+gap,y:p.y-h/2+offset});
+            });
+          }
+          // At a canvas edge slide vertical captions inward instead of dropping them.
+          if (w < width - 12) {
+            candidates.slice(0,2).forEach(function (box) {
+              box.x=Math.max(6,Math.min(width-w-6,box.x));
             });
           }
           var best=null,bestCost=Infinity;
@@ -1056,10 +1071,13 @@
             box.width=w;box.height=h;box.id=node.id;
             var cost=index*.4-(box.side===node._labelSide ? .25 : 0);
             if(box.x<4 || box.y<4 || box.x+w>width-4 || box.y+h>height-4)return;
+            var ownDistance = Math.hypot(Math.max(box.x-p.x,0,p.x-box.x-w),Math.max(box.y-p.y,0,p.y-box.y-h));
             centers.forEach(function (center,id) {
               if(id===node.id)return;
               var dx=Math.max(box.x-center.x,0,center.x-box.x-w),dy=Math.max(box.y-center.y,0,center.y-box.y-h);
-              if(Math.hypot(dx,dy)<center.r+3)cost+=10000;
+              var distance = Math.hypot(dx,dy);
+              if (distance < center.r+3) cost+=10000;
+              else if (distance < ownDistance+2) cost+=300;
             });
             nodeLabelBoxes.forEach(function (other) {
               if(box.x<other.x+other.width+5 && box.x+w+5>other.x && box.y<other.y+other.height+4 && box.y+h+4>other.y)cost=Infinity;
@@ -1227,7 +1245,7 @@
           return !!(edge.edges && edge.edges.some(function (sub) { return lineageData.downstreamEdges.has(sub.id); }));
         })
         .classed('is-incident', function (edge) {
-          return !activeEdgeId && !!activeNodeId && getEdgeHop(edge) === 1;
+          return !activeEdgeId && !!activeNodeId && (edgeSource(edge) === activeNodeId || edgeTarget(edge) === activeNodeId);
         })
         .classed('is-focus-l1', function (edge) {
           if (!focus) return false;
@@ -1245,11 +1263,8 @@
           return hop >= 3 && hop <= focusDepth;
         })
         .classed('is-flowing', function (edge) {
-          if (!focus) return false;
-          var isLineageEdge = lineageData && (lineageData.upstreamEdges.has(edge.id) || lineageData.downstreamEdges.has(edge.id) ||
-            (edge.edges && edge.edges.some(function (sub) { return lineageData.upstreamEdges.has(sub.id) || lineageData.downstreamEdges.has(sub.id); })));
-          return isEdgeFocused(edge) || isEdgeHovered(edge) ||
-            (!!activeNodeId && (getEdgeHop(edge) === 1 || isLineageEdge));
+          // Animate only the individual relationship being inspected.
+          return isEdgeFocused(edge) || isEdgeHovered(edge);
         })
         .classed('is-muted', function (edge) {
           if (!focus) return false;
@@ -1472,6 +1487,7 @@
     }
     function render(initialPositions, targets) {
       if (simulation) simulation.stop();
+      svg.interrupt();
       var w = canvas.clientWidth || 900, h = canvas.clientHeight || 700;
       var visible = visibleNodes();
       var starting = targets || layouts.positions(visible, graph.links, layoutMode, w, h, layoutOptions);
@@ -1565,6 +1581,7 @@
       })
         .on('click', function (event, edge) { event.stopPropagation(); showEdge(edge); })
         .on('mouseenter focus', function (event, edge) {
+          if (event.type === 'mouseenter' && settleTimer != null) return;
           hoveredEdgeId = edge.id;
           applyEdgeFocus();
           refreshFocusLabels();
@@ -1727,6 +1744,7 @@
           if (event.key === ' ') {event.preventDefault(); showNode(node);}
         })
         .on('mouseenter focus', function (event, node) {
+          if (node.id === selectedNodeId || (event.type === 'mouseenter' && settleTimer != null)) return;
           hoveredNodeId = node.id;
           applyEdgeFocus();
           refreshFocusLabels();
@@ -1759,6 +1777,7 @@
         });
       nodeSelection.call(d3.drag().clickDistance(4)
         .on('start', function (event, node) {
+          svg.interrupt();
           if (layoutTimer) { layoutTimer.stop(); layoutTimer = null; }
           node._dragBefore = {fx: node.fx, fy: node.fy}; node._dragMoved = false;
           if (simulation && !frozen && !event.active) simulation.alphaTarget(.18).restart();
@@ -1965,7 +1984,13 @@
       else announce('待连接笔记 ' + graph.nodes.filter(function (node) { return node.degree === 0; }).length + ' 篇');
       if (pushHistory !== false) writeUrl(true);
     }
+    function clearGraphHover() {
+      hoveredNodeId = hoveredEdgeId = '';
+      var tip = document.getElementById('graph-tooltip');
+      if (tip) tip.classList.remove('is-visible');
+    }
     function showPrompt() {
+      clearGraphHover();
       selectedNodeId = '';
       selectedEdgeId = '';
       inspector.hidden = true; edgeEditor.hidden = true; prompt.hidden = false;
@@ -1974,6 +1999,7 @@
     }
     function showNode(node, pushHistory) {
       if (!node) return;
+      clearGraphHover();
       selectedNodeId = node.id; selectedEdgeId = '';
       explore.querySelectorAll('[data-explore="collapse"],[data-explore="expand"]').forEach(function (button) { button.disabled = false; });
       updateExploreButtons();
@@ -2039,13 +2065,24 @@
       add.addEventListener('click', function () { showEdge(null, node.id); });
       neighbours.appendChild(add);
       render();
+      // Sidebar entries and URL targets refer to source records without coordinates.
+      node = activeNodes.find(function (item) { return item.id === selectedNodeId; });
       if (node && dimension === '2d' && typeof zoom !== 'undefined' && zoom) {
         var tr = d3.zoomTransform(svg.node());
         var currentX = tr.applyX(node.x);
         var currentY = tr.applyY(node.y);
         var cw = canvas.clientWidth || 900;
         var ch = canvas.clientHeight || 700;
-        if (currentX < 80 || currentX > cw - 80 || currentY < 80 || currentY > ch - 80) {
+        var direct = getAdjacentMap().get(node.id);
+        var local = direct && activeNodes.filter(function (item) {
+          return item.id === node.id || direct.has(item.id);
+        });
+        var target = local && computeFitTransform(local);
+        if (target && tr.k < .55 && target.k > tr.k * 1.15) {
+          // Give a second click time to open the original node before moving it.
+          var duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 280;
+          svg.transition().delay(pushHistory === false ? 0 : 280).duration(duration).call(zoom.transform, target);
+        } else if (currentX < 80 || currentX > cw - 80 || currentY < 80 || currentY > ch - 80) {
           var targetX = cw / 2 - node.x * tr.k;
           var targetY = ch / 2 - node.y * tr.k;
           svg.transition().duration(320).call(zoom.transform, d3.zoomIdentity.translate(targetX, targetY).scale(tr.k));
@@ -2448,9 +2485,14 @@
     document.querySelectorAll('[data-graph-view]').forEach(function (button) {
       button.addEventListener('click', function () { setView(button.dataset.graphView); });
     });
-    document.getElementById('btn-clear-selection').addEventListener('click', function () {
-      selectedNodeId = ''; selectedEdgeId = ''; focusDepth = Infinity; showPrompt(); render(); fit(); writeUrl(true);
-    });
+    function clearSelection() {
+      focusDepth = Infinity;
+      showPrompt();
+      render();
+      fit();
+      writeUrl(true);
+    }
+    document.getElementById('btn-clear-selection').addEventListener('click', clearSelection);
     relationFilter.addEventListener('change', function () { relation = relationFilter.value; render(); fit(); writeUrl(true); });
     if (search) {
       search.value = query;
@@ -2482,8 +2524,7 @@
       } else if (event.key === 'Escape') {
         if (selectedNodeId || selectedEdgeId) {
           event.preventDefault();
-          selectedNodeId = ''; selectedEdgeId = '';
-          showPrompt(); render(); writeUrl(true);
+          clearSelection();
         }
       }
     });
@@ -2507,7 +2548,7 @@
     }
     svg.on('click', function (event) {
       if (event.target === svg.node() || (event.target && event.target.classList && event.target.classList.contains('graph-canvas-catcher'))) {
-        selectedNodeId = ''; selectedEdgeId = ''; showPrompt(); render(); writeUrl(true);
+        if (selectedNodeId || selectedEdgeId) clearSelection();
       }
     });
     window.addEventListener('popstate', function () {
@@ -2525,7 +2566,7 @@
       updateDimensionControls();
       if (search) search.value = query;
       updateControls(); setView(view, false); render();
-      if (selectedNodeId) showNode(nodeById(selectedNodeId), false); else showPrompt();
+      if (selectedNodeId) showNode(nodeById(selectedNodeId), false); else { showPrompt(); fit(); }
     });
     var resizeTimer;
     var lastCanvasWidth = canvas.clientWidth || 900;

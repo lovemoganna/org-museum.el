@@ -11772,16 +11772,24 @@ body.museum-ai-open .museum-ai-sidebar {
   fill: var(--museum-secondary, #d4aa63);
 }
 
+.graph-page.is-network-runtime {
+  --graph-upstream: #036795;
+  --graph-downstream: #097448;
+}
+:root[data-theme="dark"] .graph-page.is-network-runtime {
+  --graph-upstream: #38bdf8;
+  --graph-downstream: #50fa7b;
+}
 /* Upstream / Downstream Ancestor Lineage Highlighting */
 .graph-page.is-network-runtime .graph-network-node.is-upstream-node .graph-node-dot {
-  stroke: #38bdf8 !important;
+  stroke: var(--graph-upstream) !important;
   stroke-width: 3.2px !important;
-  filter: drop-shadow(0 0 8px #38bdf8);
+  filter: drop-shadow(0 0 8px var(--graph-upstream));
 }
 .graph-page.is-network-runtime .graph-network-node.is-downstream-node .graph-node-dot {
-  stroke: #50fa7b !important;
+  stroke: var(--graph-downstream) !important;
   stroke-width: 3.2px !important;
-  filter: drop-shadow(0 0 8px #50fa7b);
+  filter: drop-shadow(0 0 8px var(--graph-downstream));
 }
 
 /* 3. Edge Styling & Directional Links */
@@ -11876,16 +11884,16 @@ body.museum-ai-open .museum-ai-sidebar {
   color: var(--museum-ink); stroke: currentColor; stroke-opacity: .95; stroke-width: calc(var(--graph-edge-width, 1.25px) + 0.4px);
 }
 .graph-page.is-network-runtime .graph-network-edge.is-upstream .graph-network-edge-line {
-  color: #38bdf8 !important;
+  color: var(--graph-upstream) !important;
   stroke-opacity: 1 !important;
   stroke-width: calc(var(--graph-edge-width, 1.25px) + 0.9px) !important;
-  filter: drop-shadow(0 0 6px #38bdf8);
+  filter: none;
 }
 .graph-page.is-network-runtime .graph-network-edge.is-downstream .graph-network-edge-line {
-  color: #50fa7b !important;
+  color: var(--graph-downstream) !important;
   stroke-opacity: 1 !important;
   stroke-width: calc(var(--graph-edge-width, 1.25px) + 0.9px) !important;
-  filter: drop-shadow(0 0 6px #50fa7b);
+  filter: none;
 }
 .graph-page.is-network-runtime .graph-network-edge.is-focus-l1 .graph-network-edge-line {
   stroke-opacity: 1;
@@ -11934,14 +11942,17 @@ body.museum-ai-open .museum-ai-sidebar {
   filter: drop-shadow(0 0 4px currentColor);
 }
 .graph-page.is-network-runtime.has-particles .graph-network-edge.is-downstream .graph-network-edge-particle {
-  stroke: #50fa7b;
+  stroke: var(--graph-downstream);
 }
 .graph-page.is-network-runtime.has-particles .graph-network-edge.is-upstream .graph-network-edge-particle {
-  stroke: #38bdf8;
+  stroke: var(--graph-upstream);
 }
 
 .graph-page.is-network-runtime .graph-network-node.is-focus-l2 { opacity: 0.82; }
 .graph-page.is-network-runtime .graph-network-node.is-focus-l3 { opacity: 0.55; }
+.graph-page.is-network-runtime .graph-network-edge:is(.is-upstream, .is-downstream):not(.is-incident, .is-flowing) .graph-network-edge-line {
+  stroke-opacity: .4 !important;
+}
 .graph-page.is-network-runtime .graph-network-node.is-context { opacity: .5; }
 
 /* 5. Capsule Badge Pills for Edge Relationships (from DuckDB Editor) */
