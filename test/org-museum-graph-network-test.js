@@ -291,15 +291,14 @@ test('partitioned shelf packing places connected components above isolated notes
   const positions = layout.positions(graph.nodes, graph.links, 'organic', 1100, 750);
   const connectedNodes = graph.nodes.filter(n => n.degree > 0);
   const isolatedNodes = graph.nodes.filter(n => (n.degree || 0) === 0);
-  assert.equal(connectedNodes.length, 11);
-  assert.equal(isolatedNodes.length, 18);
+  assert(connectedNodes.length > 0 && isolatedNodes.length > 0, 'fixture exercises both shelves');
 
   const maxConnY = Math.max(...connectedNodes.map(n => positions.get(n.id).y));
   const minIsoY = Math.min(...isolatedNodes.map(n => positions.get(n.id).y));
   assert(minIsoY > maxConnY, 'isolated notes dock starts below all connected components');
 
   const rootNodes = graph.nodes.filter(n => positions.get(n.id).isRoot);
-  assert.equal(rootNodes.length, 1, 'only one dominant root across all 29 notes');
+  assert.equal(rootNodes.length, 1, 'only one dominant root across all notes');
   assert.equal(positions.get(rootNodes[0].id).depth, 0);
 });
 

@@ -16035,6 +16035,17 @@ body {
   transform: scale(0.965);
 }
 
+/* Avoid rasterizing per-element blurs while the graph is moving. */
+#graph-canvas svg.is-moving :is(.graph-links, .graph-nodes) * {
+  filter: none !important;
+  transition: none !important;
+  animation-play-state: paused !important;
+}
+
+#graph-canvas svg.is-scaling :is(text, .graph-node-tier-badge, .graph-network-edge-badge) {
+  display: none;
+}
+
 /* Interactive Graph: Living Aura & Energy Glow */
 .graph-network-node {
   transition: filter 220ms var(--museum-ease-fluid);

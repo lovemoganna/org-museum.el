@@ -190,10 +190,20 @@
       path: 'M' + start.x + ',' + start.y + 'Q' + control.x + ',' + control.y +
         ' ' + end.x + ',' + end.y};
   }
+  // Candidate paths are immutable within a routing pass. Reuse the sampled
+  // polyline and reject disjoint bounds before testing segment crossings.
+  var sampled = new WeakMap();
   function segments(route) {
+    if (sampled.has(route)) return sampled.get(route);
     var result = [];
     for (var i = 0; i <= 18; i += 1) result.push(point(route, i / 18));
-    return result;
+    var bounds = {points: result, left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity};
+    result.forEach(function (p) {
+      bounds.left = Math.min(bounds.left, p.x); bounds.right = Math.max(bounds.right, p.x);
+      bounds.top = Math.min(bounds.top, p.y); bounds.bottom = Math.max(bounds.bottom, p.y);
+    });
+    sampled.set(route, bounds);
+    return bounds;
   }
   function crossing(a, b, c, d) {
     function side(p, q, r) { return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x); }
@@ -202,12 +212,14 @@
     return ab1 * ab2 < -1e-4 && cd1 * cd2 < -1e-4;
   }
   function routeCost(route, nodes, points, radii, accepted, obstacles) {
-    var samples = segments(route), cost = Math.abs(route.lane) * .12;
+    var bounds = segments(route), samples = bounds.points, cost = Math.abs(route.lane) * .12;
     nodes.forEach(function (node) {
       if (node.id === route.sourceId || node.id === route.targetId) return;
       var center = points.get(node.id);
       if (!center) return;
       var clearance = (radii.get(node.id) || 10) + 6;
+      if (center.x < bounds.left-clearance-6 || center.x > bounds.right+clearance+6 ||
+          center.y < bounds.top-clearance-6 || center.y > bounds.bottom+clearance+6) return;
       samples.slice(2, -2).forEach(function (sample) {
         var distance = Math.hypot(sample.x - center.x, sample.y - center.y);
         if (distance < clearance) cost += 160 + (clearance - distance) * 12;
@@ -215,12 +227,17 @@
       });
     });
     (obstacles || []).forEach(function (box) {
+      if (box.x > bounds.right+3 || box.x+box.width < bounds.left-3 ||
+          box.y > bounds.bottom+3 || box.y+box.height < bounds.top-3) return;
       samples.slice(1,-1).forEach(function (p) {
         if(p.x>box.x-3 && p.x<box.x+box.width+3 && p.y>box.y-3 && p.y<box.y+box.height+3)cost+=100;
       });
     });
     accepted.forEach(function (other) {
-      var otherSamples = segments(other);
+      var candidate = segments(other);
+      if (bounds.right < candidate.left || bounds.left > candidate.right ||
+          bounds.bottom < candidate.top || bounds.top > candidate.bottom) return;
+      var otherSamples = candidate.points;
       for (var i = 0; i < samples.length - 1; i += 1) {
         for (var j = 0; j < otherSamples.length - 1; j += 1) {
           if (!crossing(samples[i], samples[i + 1], otherSamples[j], otherSamples[j + 1])) continue;

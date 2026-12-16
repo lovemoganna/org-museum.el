@@ -393,7 +393,7 @@
           svg.interrupt().call(zoom.transform, d3.zoomIdentity.translate(curX, curY).scale(curK));
         }
 
-        tick();
+        if (progress < 1) tick(true);
 
         if (progress >= 1) {
           if (layoutTimer) { layoutTimer.stop(); layoutTimer = null; }
@@ -433,8 +433,10 @@
       if (canAnimate) {
         var previousPositions = new Map();
         activeNodes.forEach(function (n) { previousPositions.set(n.id, { x: n.x, y: n.y, z: n.z || 0 }); });
-        render(previousPositions);
-        transitionToLayout(positions, 650);
+        var targets = positions;
+        positions = new Map();
+        render(previousPositions, targets);
+        transitionToLayout(targets, 650);
       } else {
         render();
         fit();
@@ -471,7 +473,7 @@
           selectedNodeId = roots[0].id;
           applyEdgeFocus();
           showNode(roots[0]);
-          drawEdges();
+          refreshFocusLabels();
           announce('已聚焦根节点: ' + roots.map(function (n) { return n.name; }).join('、'));
         }
       });
@@ -638,6 +640,17 @@
       .style('pointer-events', 'all')
       .style('cursor', 'grab');
 
+    var routedTransform, settleTimer;
+    function settleEdges() {
+      if (settleTimer == null) svg.classed('is-moving', true);
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(function () {
+        settleTimer = null;
+        svg.classed('is-scaling', false);
+        placeLabels();
+        drawEdges();
+      }, 120);
+    }
     var edgeLayer = svg.append('g').attr('class', 'graph-links');
     var root = svg.append('g');
     var nodeLayer = root.append('g').attr('class', 'graph-nodes');
@@ -763,7 +776,16 @@
         if (event.sourceEvent) autoFitPending = false;
         zoomScale = event.transform.k;
         root.attr('transform', event.transform);
-        updateLabels(); drawEdges(); updateZoomButtons();
+        // Edges use screen coordinates. Apply the delta from the last route
+        // to the entire layer while the camera moves, including hit targets.
+        if (routedTransform && dimension === '2d') {
+          var ratio = zoomScale / routedTransform.k;
+          if (ratio !== 1) svg.classed('is-scaling', true);
+          edgeLayer.attr('transform', 'translate(' + (event.transform.x - ratio * routedTransform.x) +
+            ',' + (event.transform.y - ratio * routedTransform.y) + ') scale(' + ratio + ')');
+          settleEdges();
+        }
+        updateZoomButtons();
       });
 
     svg.call(zoom).on('dblclick.zoom', null);
@@ -907,8 +929,11 @@
       }
       return filtered.filter(function (node) { return allowed.has(node.id); });
     }
-    function updateLabels() {
-      placeLabels(true);
+    function refreshFocusLabels() {
+      if (settleTimer == null) {
+        placeLabels(true);
+        drawEdges(true);
+      }
     }
     function placeLabels(useRoutes) {
       if (!nodeSelection) return false;
@@ -935,27 +960,36 @@
       }
       nodeSelection.each(function (node) { entries.push({node:node, element:this}); });
       entries.sort(function (a,b) { return Number(isNodeRoot(b.node))-Number(isNodeRoot(a.node)) || (b.node.degree||0)-(a.node.degree||0) || String(a.node.id).localeCompare(String(b.node.id)); });
-      entries.forEach(function (entry) {
-        var node=entry.node, text=d3.select(entry.element).select('.graph-node-title');
-        var isKey = node.id === selectedNodeId || node.id === hoveredNodeId;
-
-        // DuckDB Editor auto-filter: at very far zoom-out, only show higher degree or highlighted nodes
-        var show = isKey;
-        if (!show) {
-          if (scale < 0.35) {
-            show = (node.degree || 0) > 2;
-          } else if (scale < 0.65) {
-            show = (node.degree || 0) > 0;
-          } else {
-            show = true;
-          }
+      var width = canvas.clientWidth, height = canvas.clientHeight;
+      var lines = activeLinks.map(function (edge) {
+        var a = centers.get(edgeSource(edge)), b = centers.get(edgeTarget(edge));
+        if (!a || !b) return null;
+        var route = useRoutes && edgeRoutes.get(edge.id);
+        if (route && Math.abs(Math.hypot(route.start.x-a.x,route.start.y-a.y)-a.r)<25 &&
+            Math.abs(Math.hypot(route.end.x-b.x,route.end.y-b.y)-b.r)<25) {
+          var samples = [];
+          for (var t=.02; t<.99; t+=.04) samples.push(edgeMath.point(route,t));
+          return {samples:samples};
         }
-
-        text.style('display', show ? null : 'none');
-        if (show) {
+        return {a:a,b:b};
+      }).filter(Boolean);
+      // Batch visibility writes and text measurements before placing any titles.
+      entries = entries.filter(function (entry) {
+        var node = entry.node;
+        entry.text = d3.select(entry.element).select('.graph-node-title');
+        var show = node.id === selectedNodeId || node.id === hoveredNodeId ||
+          scale >= .65 || (node.degree || 0) > (scale < .35 ? 2 : 0);
+        entry.text.style('display', show ? null : 'none');
+        return show;
+      });
+      entries.forEach(function (entry) {
+        var label = entry.text.node();
+        entry.measured = label.getComputedTextLength ? label.getComputedTextLength() : shortName(entry.node.name).length*11;
+      });
+      entries.forEach(function (entry) {
+          var node=entry.node, text=entry.text;
           var p=centers.get(node.id), s=p.scale;
-          var measured=text.node().getComputedTextLength ? text.node().getComputedTextLength() : shortName(node.name).length*11;
-          var w=measured*s, h=18*s, gap=10*s, r=p.r;
+          var w=entry.measured*s, h=18*s, gap=10*s, r=p.r;
           var candidates=[
             {side:'south',x:p.x-w/2,y:p.y+r+gap},
             {side:'north',x:p.x-w/2,y:p.y-r-gap-h},
@@ -970,7 +1004,7 @@
           candidates.forEach(function (box,index) {
             box.width=w;box.height=h;box.id=node.id;
             var cost=index*.4-(box.side===node._labelSide ? .25 : 0);
-            if(box.x<4 || box.y<4 || box.x+w>canvas.clientWidth-4 || box.y+h>canvas.clientHeight-4)cost+=2000;
+            if(box.x<4 || box.y<4 || box.x+w>width-4 || box.y+h>height-4)cost+=2000;
             centers.forEach(function (center,id) {
               if(id===node.id)return;
               var dx=Math.max(box.x-center.x,0,center.x-box.x-w),dy=Math.max(box.y-center.y,0,center.y-box.y-h);
@@ -979,14 +1013,18 @@
             nodeLabelBoxes.forEach(function (other) {
               if(box.x<other.x+other.width+5 && box.x+w+5>other.x && box.y<other.y+other.height+4 && box.y+h+4>other.y)cost+=1200;
             });
-            activeLinks.forEach(function (edge) {
-              var a=centers.get(edgeSource(edge)),b=centers.get(edgeTarget(edge));
-              if(!a || !b)return;
-              var route=useRoutes && edgeRoutes && edgeRoutes.get(edge.id),hit=false;
-              if(route && Math.abs(Math.hypot(route.start.x-a.x,route.start.y-a.y)-a.r)<25 && Math.abs(Math.hypot(route.end.x-b.x,route.end.y-b.y)-b.r)<25) {
-                for(var t=.02;t<.99;t+=.04){var point=edgeMath.point(route,t);if(point.x>box.x && point.x<box.x+w && point.y>box.y && point.y<box.y+h){hit=true;break;}}
-              } else hit=intersectsLine(a,b,box);
-              if(hit)cost+=90;
+            lines.forEach(function (line) {
+              if (!line.samples) {
+                if (intersectsLine(line.a, line.b, box)) cost+=90;
+                return;
+              }
+              for (var i=0; i<line.samples.length; i++) {
+                var point=line.samples[i];
+                if (point.x>box.x && point.x<box.x+w && point.y>box.y && point.y<box.y+h) {
+                  cost+=90;
+                  break;
+                }
+              }
             });
             if(cost<bestCost){best=box;bestCost=cost;}
           });
@@ -996,11 +1034,10 @@
           text.attr('text-anchor','middle').attr('dominant-baseline','hanging')
             .attr('x',(best.x+w/2-p.x)/s).attr('y',(best.y-p.y)/s);
           nodeLabelBoxes.push(best);
-        }
       });
       return changed;
     }
-    function tick() {
+    function tick(preview) {
       rememberPositions();
       nodeSelection.attr('transform', function (node) {
         var p = project(node);
@@ -1008,8 +1045,11 @@
       }).style('opacity', function (node) {
         return dimension === '3d' ? Math.max(.5, Math.min(1, .8 + project(node).depth / 1100)) : null;
       });
-      placeLabels();
-      drawEdges();
+      if (!preview) {
+        svg.classed('is-scaling', false);
+        placeLabels();
+      }
+      drawEdges(false, preview);
     }
     function getAdjacentMap() {
       var map = new Map();
@@ -1243,8 +1283,11 @@
         }
         return priority(a) - priority(b) || a.id.localeCompare(b.id);
       });
+      var groups = new Map(), samples = new Map();
+      edgeSelection.each(function (edge) { groups.set(edge.id, d3.select(this)); });
+      var routes = Array.from(edgeRoutes), pending = [];
       ranked.forEach(function (edge) {
-        var group = edgeSelection.filter(function (candidate) { return candidate.id === edge.id; });
+        var group = groups.get(edge.id);
         var label = group.select('.graph-network-edge-label');
         var badge = group.select('.graph-network-edge-badge');
         var element = label.node(), route = edgeRoutes.get(edge.id);
@@ -1282,9 +1325,16 @@
         }
 
         label.style('display', null);
+        pending.push({edge:edge, label:label, badge:badge, route:route, element:element});
+      });
+      pending.forEach(function (item) {
+        var element = item.element, edge = item.edge;
         var textContent = element.textContent || edge.badgeText || edge.label || edge.type || '';
-        var textWidth = element.getComputedTextLength ? element.getComputedTextLength() : textContent.length * 10;
-        var boxWidth = Math.max(26, textWidth + 14);
+        item.width = element.getComputedTextLength ? element.getComputedTextLength() : textContent.length * 10;
+      });
+      pending.forEach(function (item) {
+        var edge = item.edge, label = item.label, badge = item.badge, route = item.route;
+        var boxWidth = Math.max(26, item.width + 14);
         var boxHeight = 20;
         var chosen = edgeMath.labelCandidates(route).find(function (candidate) {
           var box = {x: candidate.x - boxWidth / 2, y: candidate.y - boxHeight / 2,
@@ -1292,10 +1342,16 @@
           if (box.x < 3 || box.y < 3 || box.x + box.width > width - 3 || box.y + box.height > height - 3) return false;
           if (nodeBoxes.some(function (other) { return intersects(box, other, 3); })) return false;
           if (accepted.some(function (other) { return intersects(box, other, 5); })) return false;
-          return !Array.from(edgeRoutes).some(function (entry) {
+          return !routes.some(function (entry) {
             if (entry[0] === edge.id) return false;
-            for (var t = .08; t < .94; t += .06) {
-              var p = edgeMath.point(entry[1], t);
+            var points = samples.get(entry[0]);
+            if (!points) {
+              points = [];
+              for (var t = .08; t < .94; t += .06) points.push(edgeMath.point(entry[1], t));
+              samples.set(entry[0], points);
+            }
+            for (var i = 0; i < points.length; i++) {
+              var p = points[i];
               if (p.x >= box.x - 3 && p.x <= box.x + box.width + 3 &&
                   p.y >= box.y - 3 && p.y <= box.y + box.height + 3) return true;
             }
@@ -1317,7 +1373,7 @@
         }
       });
     }
-    function drawEdges() {
+    function drawEdges(labelsOnly, preview) {
       if (!edgeSelection || !nodeSelection) return;
       var transform = d3.zoomTransform(svg.node()), points = new Map(), radii = new Map();
       activeNodes.forEach(function (node) {
@@ -1327,6 +1383,27 @@
           y: transform.applyY(projection.y)} : projection);
         radii.set(node.id, radius(node) * scale);
       });
+      if (labelsOnly) { placeEdgeLabels(points, radii); return; }
+      clearTimeout(settleTimer);
+      if (!preview) {
+        settleTimer = null;
+        svg.classed('is-moving is-scaling', false);
+      }
+      routedTransform = transform;
+      edgeLayer.attr('transform', null);
+      if (preview) {
+        // Keep endpoints attached during layout, drag and orbit. Preserve the
+        // last lane choice until the final collision-aware routing pass.
+        edgeSelection.each(function (edge) {
+          var a = edgeSource(edge), b = edgeTarget(edge), last = edgeRoutes.get(edge.id);
+          var route = edgeMath.geometry(edge, points.get(a), points.get(b), radii.get(a),
+            radii.get(b), last ? last.lane : 0, layoutMode, presentation.routingMode);
+          d3.select(this).selectAll('path').attr('d', route.path);
+        });
+        edgeSelection.selectAll('text,rect').style('display', 'none');
+        settleEdges();
+        return;
+      }
       edgeRoutes = edgeMath.routes(activeNodes, activeLinks, points, radii, edgeRoutes, layoutMode, presentation.routingMode, nodeLabelBoxes);
       // Refine annotations against the actual curves, then route once more only
       // when a title moved. Chord-only placement misses bowed reciprocal paths.
@@ -1336,11 +1413,11 @@
       });
       placeEdgeLabels(points, radii);
     }
-    function render(initialPositions) {
+    function render(initialPositions, targets) {
       if (simulation) simulation.stop();
       var w = canvas.clientWidth || 900, h = canvas.clientHeight || 700;
       var visible = visibleNodes();
-      var starting = layouts.positions(visible, graph.links, layoutMode, w, h, layoutOptions);
+      var starting = targets || layouts.positions(visible, graph.links, layoutMode, w, h, layoutOptions);
       activeNodes = visible.map(function (node) {
         var position = (initialPositions && initialPositions.get(node.id)) ||
           positions.get(node.id) || starting.get(node.id) || {x: w / 2, y: h / 2, z: 0};
@@ -1433,7 +1510,7 @@
         .on('mouseenter focus', function (event, edge) {
           hoveredEdgeId = edge.id;
           applyEdgeFocus();
-          drawEdges();
+          refreshFocusLabels();
           var tt = document.getElementById('graph-tooltip');
           if (!tt) return;
           var tTitle = document.getElementById('tt-title');
@@ -1480,7 +1557,7 @@
         .on('mouseleave blur', function () {
           hoveredEdgeId = '';
           applyEdgeFocus();
-          drawEdges();
+          refreshFocusLabels();
           var tt = document.getElementById('graph-tooltip');
           if (tt) tt.classList.remove('is-visible');
         })
@@ -1595,7 +1672,7 @@
         .on('mouseenter focus', function (event, node) {
           hoveredNodeId = node.id;
           applyEdgeFocus();
-          drawEdges();
+          refreshFocusLabels();
           var tt = document.getElementById('graph-tooltip');
           if (!tt) return;
           var tTitle = document.getElementById('tt-title');
@@ -1621,7 +1698,7 @@
         .on('mouseleave blur', function () {
           hoveredNodeId = '';
           applyEdgeFocus();
-          drawEdges();
+          refreshFocusLabels();
           var tt = document.getElementById('graph-tooltip');
           if (tt) tt.classList.remove('is-visible');
         });
@@ -1639,7 +1716,7 @@
             node.y += event.dy / Math.max(.3, camera.zoom);
             node.fx = node.x; node.fy = node.y;
           } else { node.fx = event.x; node.fy = event.y; }
-          if (!simulation || frozen) { node.x = node.fx; node.y = node.fy; tick(); }
+          if (!simulation || frozen) { node.x = node.fx; node.y = node.fy; tick(true); }
         })
         .on('end', function (event, node) {
           if (!node._dragMoved) {node.fx = node._dragBefore.fx; node.fy = node._dragBefore.fy;}
@@ -1661,7 +1738,7 @@
         .force('collide', d3.forceCollide().radius(function (node) { return radius(node) + 56; }).iterations(5))
         .force('x', d3.forceX(function (d) { return (d.cx != null) ? d.cx : (w / 2); }).strength(.032))
         .force('y', d3.forceY(function (d) { return (d.cy != null) ? d.cy : (h / 2); }).strength(.032))
-        .alphaDecay(.030).on('tick', tick).on('end', function () {
+        .alphaDecay(.030).on('tick', function () { tick(true); }).on('end', function () {
           if (autoFitPending) { autoFitPending = false; fit(); }
         });
         if (!frozen) { simulation.tick(200); simulation.alpha(.06).restart(); }
@@ -1674,7 +1751,9 @@
           edge.target = byId.get(edgeTarget(edge));
         });
       }
-      applyEdgeFocus(); tick(); updateLabels(); updateExploreButtons();
+      // Fit the initial camera before measuring labels and routing screen-space edges.
+      if (!routedTransform && dimension === '2d') fit(true);
+      applyEdgeFocus(); tick(!!targets); updateExploreButtons();
       if (emptyNotice) {
         emptyNotice.hidden = !(activeNodes.length === 0 && view !== 'triage');
       }
@@ -2212,7 +2291,7 @@
     function scaleView(factor) {
       if (dimension === '3d') {
         camera.zoom = Math.max(.25, Math.min(4, camera.zoom * factor));
-        tick();
+        tick(true);
         updateZoomButtons();
       } else svg.transition().duration(200).call(zoom.scaleBy, factor);
     }
@@ -2295,7 +2374,7 @@
       camera.pitch = Math.max(-1.3, Math.min(1.3,
         camera.pitch + (event.clientY - orbitStart.y) * .006));
       orbitStart = {x: event.clientX, y: event.clientY};
-      tick();
+      tick(true);
     });
     svg.node().addEventListener('pointerup', function () { orbitStart = null; });
     svg.node().addEventListener('pointercancel', function () { orbitStart = null; });
@@ -2391,7 +2470,12 @@
     });
     var resizeTimer;
     var lastCanvasWidth = canvas.clientWidth || 900;
+    var lastCanvasHeight = canvas.clientHeight || 700;
     function resizeGraph() {
+      if (canvas.clientWidth === lastCanvasWidth && canvas.clientHeight === lastCanvasHeight) {
+        clearTimeout(resizeTimer);
+        return;
+      }
       clearTimeout(resizeTimer);
       autoFitPending = true;
       resizeTimer = setTimeout(function () {
@@ -2401,6 +2485,7 @@
             width, canvas.clientHeight || 700, layoutOptions);
         }
         lastCanvasWidth = width;
+        lastCanvasHeight = canvas.clientHeight || 700;
         render(); fit();
       }, 120);
     }
@@ -2415,8 +2500,8 @@
     setGraph(embedded); showPrompt();
     if (selectedNodeId) showNode(nodeById(selectedNodeId), false);
     if (view === 'triage') setView('triage', false);
-    fit(true);
-    setTimeout(fit, 500);
+    if (dimension === '3d') fit(true);
+
     if (window.orgMuseumGraphApi) {
       function refreshGraph() {
         return api('graph').then(function (result) { setGraph(result.graph); });
