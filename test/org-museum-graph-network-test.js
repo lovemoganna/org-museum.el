@@ -321,3 +321,26 @@ test('partitioned shelf packing places connected components above isolated notes
 });
 
 
+
+test('topic overview partitions linked notes across categories and leaves isolated notes for triage', () => {
+  const nodes = Array.from('abcdefgh', id => ({id, name: 'Note '+id, group: id === 'c' ? 'Other' : 'Shared'}));
+  const links = ['ab','bc','ba','de','fg','hh'].map(([source,target]) => ({source,target}));
+  const groups = layout.topics(nodes, links);
+  assert.deepEqual(groups.map(t => t.ids.size), [3,2,2]);
+  assert.deepEqual([...groups[0].ids].sort(), ['a','b','c']);
+  assert.equal(groups[0].label, 'Shared');
+  assert.equal(groups[0].id, 'b');
+  assert.deepEqual(groups[0].neighbours.sort(), ['a','c']);
+  assert.equal(new Set(groups.map(t => t.label)).size, 3);
+  assert.deepEqual(layout.topics(nodes, []), []);
+});
+
+test('topic previews cap the spokes without losing members or inventing relationships', () => {
+  const nodes = Array.from({length: 27}, (_,i) => ({id:String(i),name:'Series 0'+i+'｜Title',group:'..'}));
+  const links = nodes.slice(1).map(node => ({source:nodes[0],target:node}));
+  const [topic] = layout.topics(nodes,links);
+  assert.equal(topic.label, 'Series');
+  assert.equal(topic.ids.size, 27);
+  assert.equal(topic.neighbours.length, 6);
+  assert(topic.neighbours.every(id => links.some(edge => edge.target.id === id)));
+});

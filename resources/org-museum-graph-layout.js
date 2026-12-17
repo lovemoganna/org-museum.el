@@ -1033,6 +1033,26 @@
     return result;
   }
 
+  // Components partition the network without inventing links from shared tags.
+  function topics(nodes, links) {
+    var graph = topology(nodes, links);
+    var used = new Set();
+    return graph.components.filter(function (ids) { return ids.length > 1; }).map(function (ids) {
+      var counts = new Map(), hub = ids[0];
+      ids.forEach(function (id) {
+        var group = (graph.nodeMap.get(id).group || '').trim();
+        if (group && !/^\.+$/.test(group)) counts.set(group, (counts.get(group) || 0) + 1);
+        if (graph.adjacent.get(id).size > graph.adjacent.get(hub).size) hub = id;
+      });
+      var dominant = Array.from(counts.keys()).sort(function (a,b) { return counts.get(b)-counts.get(a); })[0];
+      var name = graph.nodeMap.get(hub).name || hub;
+      var label = dominant || name.split(/\s+\d+[｜|]|：/)[0] || name;
+      if (used.has(label)) label = name;
+      used.add(label);
+      return {id:hub, label:label, ids:new Set(ids), neighbours:Array.from(graph.adjacent.get(hub)).slice(0,6)};
+    });
+  }
+
   function lineage(nodeId, links) {
     var upstreamNodes = new Set(), downstreamNodes = new Set();
     var upstreamEdges = new Set(), downstreamEdges = new Set();
@@ -1087,6 +1107,7 @@
   return {
     modes: modes, labels: labels, hints: hints, categories: categories, next: next, positions: positions,
     lineage: lineage,
+    topics: topics,
     components: function (nodes, links) { return topology(nodes, links).components; }
   };
 });

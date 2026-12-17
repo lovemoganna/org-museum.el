@@ -86,7 +86,16 @@
     var category = params.get('category') || '*';
     var relation = params.get('relation') || '*';
     var timeRange = params.get('time') || 'all';
-    var view = params.get('view') === 'triage' ? 'triage' : 'relations';
+    function initialView(url) {
+      if (url.get('view') === 'triage') return 'triage';
+      if (url.get('view') === 'topics' && !url.has('focus')) return 'topics';
+      return ['focus','topic','q','layout','dimension','category','time','relation','view'].some(function (k) {
+        return url.has(k);
+      }) ? 'relations' : 'topics';
+    }
+    var view = initialView(params);
+    var topics = [], topicId = params.get('topic') || '', topicPage = Number(params.get('page')) || 1;
+    var perPage = 6;
     var zoomScale = 0.75;
     var dimension = params.get('dimension') === '3d' ? '3d' : '2d';
     var presentation = {};
@@ -148,6 +157,18 @@
       '<button type="button" data-explore="all">显示全部</button>';
     controls.appendChild(explore);
 
+    var workspace = canvas.closest('.museum-graph-workspace');
+    var overview = document.createElement('section');
+    overview.className = 'graph-topics';
+    overview.hidden = true;
+    overview.setAttribute('aria-label', '主题总览');
+    workspace.before(overview);
+    var topicTab = document.createElement('button');
+    topicTab.type = 'button';
+    topicTab.dataset.graphView = 'topics';
+    topicTab.textContent = '主题总览';
+    document.querySelector('.graph-mode-tabs').prepend(topicTab);
+
     var stage = (canvas.closest && canvas.closest('.graph-canvas-stage')) || canvas.parentNode || canvas;
     var emptyNotice = document.createElement('div');
     emptyNotice.id = 'graph-empty-notice';
@@ -165,6 +186,7 @@
     if (clearFiltersBtn) {
       clearFiltersBtn.addEventListener('click', function () {
         query = '';
+        topicId = '';
         category = '*';
         relation = '*';
         timeRange = 'all';
@@ -432,6 +454,7 @@
       });
     }
     function applyLayout(mode, animate) {
+      if (view === 'topics') setView('relations', false);
       if (animate === undefined) animate = true;
       if (layoutTimer) { layoutTimer.stop(); layoutTimer = null; }
       rememberPositions();
@@ -585,7 +608,7 @@
        ['relation', relation === '*' ? '' : relation],
        ['time', timeRange === 'all' ? '' : timeRange],
        ['focus', selectedNodeId],
-       ['view', view === 'triage' ? 'triage' : ''],
+       ['view', view], ['topic', topicId], ['page', topicPage > 1 ? topicPage : ''],
        ['dimension', dimension === '3d' ? '3d' : ''], ['layout', layoutMode]].forEach(function (entry) {
         if (entry[1]) url.searchParams.set(entry[0], entry[1]);
         else url.searchParams.delete(entry[0]);
@@ -625,6 +648,11 @@
       var currentIds = new Set(graph.nodes.map(function (node) { return node.id; }));
       positions.forEach(function (_position, id) { if (!currentIds.has(id)) positions.delete(id); });
       lastSnapshot = next;
+      topics = layouts.topics(graph.nodes, graph.links);
+      if (!topics.some(function (t) { return t.id === topicId; })) topicId = '';
+      if (!topics.length && view === 'topics') view = 'relations';
+      topicTab.hidden = !topics.length;
+      syncView();
       if (selectedNodeId && !nodeById(selectedNodeId)) selectedNodeId = '';
       if (selectedEdgeId && !graph.links.some(function (edge) { return edge.id === selectedEdgeId; })) selectedEdgeId = '';
       updateControls();
@@ -889,7 +917,7 @@
         } else if (action === 'expand') {
           pressed = Boolean(selectedNodeId && Number.isFinite(focusDepth) && focusDepth > 1);
         } else if (action === 'connected') {
-          pressed = !showIsolated && !Number.isFinite(focusDepth);
+          pressed = !topicId && !showIsolated && !Number.isFinite(focusDepth);
         } else if (action === 'all') {
           pressed = showIsolated && !Number.isFinite(focusDepth);
         }
@@ -904,6 +932,7 @@
     }
     switchDimension = function (name) {
       if (name !== '2d' && name !== '3d') return false;
+      if (view === 'topics') setView('relations', false);
       if (dimension === name) return true;
       rememberPositions();
       dimension = name;
@@ -915,7 +944,9 @@
     };
 
     function visibleNodes() {
+      var topic = topics.find(function (t) { return t.id === topicId; });
       var filtered = graph.nodes.filter(function (node) {
+        if (topic && !topic.ids.has(node.id)) return false;
         var text = [node.name, node.group].concat(node.tags || []).join(' ').toLowerCase();
         return (showIsolated || query || category !== '*' || !graph.links.length ||
           node.degree > 0 || node.id === selectedNodeId) &&
@@ -1488,6 +1519,7 @@
     function render(initialPositions, targets) {
       if (simulation) simulation.stop();
       svg.interrupt();
+      if (view === 'topics') { renderTopics(); return; }
       var w = canvas.clientWidth || 900, h = canvas.clientHeight || 700;
       var visible = visibleNodes();
       var starting = targets || layouts.positions(visible, graph.links, layoutMode, w, h, layoutOptions);
@@ -1831,18 +1863,20 @@
       if (emptyNotice) {
         emptyNotice.hidden = !(activeNodes.length === 0 && view !== 'triage');
       }
+      var currentTopic = topics.find(function (t) { return t.id === topicId; });
+      announce(view === 'triage'
+        ? '待连接笔记 ' + graph.nodes.filter(function (node) { return node.degree === 0; }).length + ' 篇'
+        : (currentTopic ? currentTopic.label+' · ' : '显示 ') + activeNodes.length + ' 篇笔记、' + activeLinks.length + ' 条关系');
+    }
+
+    function updateControls() {
       document.getElementById('stat-nodes').textContent = graph.nodes.length;
       document.getElementById('stat-links').textContent = graph.links.length;
       document.getElementById('stat-cats').textContent = new Set(graph.nodes.map(function (node) { return node.group; })).size;
       document.getElementById('graph-heading-count').textContent = '/ ' + graph.nodes.length;
       document.getElementById('graph-relation-count').textContent = graph.nodes.filter(function (node) { return node.degree > 0; }).length;
       document.getElementById('graph-triage-count').textContent = graph.nodes.filter(function (node) { return node.degree === 0; }).length;
-      announce(view === 'triage'
-        ? '待连接笔记 ' + graph.nodes.filter(function (node) { return node.degree === 0; }).length + ' 篇'
-        : '显示 ' + activeNodes.length + ' 篇笔记、' + activeLinks.length + ' 条关系');
-    }
 
-    function updateControls() {
       var categories = Array.from(new Set(graph.nodes.map(function (node) { return node.group; }).filter(Boolean))).sort();
       if (category !== '*' && !categories.includes(category)) category = '*';
       categoryFilters.textContent = '';
@@ -1971,19 +2005,127 @@
       document.getElementById('graph-isolated-count').textContent = isolatedList.length;
       document.getElementById('graph-zero-notice').hidden = graph.links.length !== 0;
     }
+    // The thumbnail samples direct neighbours only. Opening it uses the full component.
+    function drawTopic(chart, topic, active) {
+      var ctx = chart.getContext('2d'), style = getComputedStyle(chart);
+      var ink = style.getPropertyValue('--topic-node');
+      var n = topic.neighbours.length;
+      ctx.setTransform(2,0,0,2,200,140);
+      ctx.clearRect(-100,-70,200,140);
+      var start = n === 1 ? 0 : -.45 + (topic.ids.size % 5) * .16;
+      var cx = n === 1 ? -50 : 0;
+      topic.neighbours.forEach(function (id, i) {
+        var angle = start + i * 2 * Math.PI / n + .12*Math.sin(i*3.7);
+        var x = n === 1 ? 50 : 86 * Math.cos(angle);
+        var y = 59 * Math.sin(angle);
+        ctx.beginPath();
+        ctx.moveTo(cx,0);
+        var bend = i % 2 ? -.16 : .18;
+        ctx.quadraticCurveTo((cx+x)/2-y*bend, y/2+(x-cx)*bend, x,y);
+        ctx.strokeStyle = style.getPropertyValue(active && i%3 !== 0 ?
+          (i%2 ? '--graph-upstream' : '--graph-downstream') : '--topic-line');
+        ctx.lineWidth = active ? 1.6 : 1.25;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x,y,6,0,2*Math.PI);
+        ctx.fillStyle = ink;
+        ctx.fill();
+      });
+      ctx.beginPath();
+      ctx.arc(cx,0,active ? 9 : 7,0,2*Math.PI);
+      ctx.fillStyle = active ? style.getPropertyValue('--museum-accent') : ink;
+      ctx.fill();
+    }
+
+    function renderTopics() {
+      var pages = Math.ceil(topics.length/perPage);
+      topicPage = Math.max(1, Math.min(pages, Math.floor(topicPage)));
+      var start = (topicPage-1)*perPage;
+      var list = document.createElement('div');
+      list.className = 'graph-topic-list';
+      overview.replaceChildren(list);
+      topics.slice(start,start+perPage).forEach(function (topic) {
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'graph-topic';
+        var chart = document.createElement('canvas');
+        chart.width = 400; chart.height = 280;
+        chart.setAttribute('aria-hidden','true');
+        var title = document.createElement('strong'), count = document.createElement('span');
+        title.textContent = topic.label;
+        button.setAttribute('aria-label','展开主题 '+topic.label+'，'+topic.ids.size+' 篇');
+        count.textContent = topic.ids.size + ' 篇';
+        var action = document.createElement('span');
+        action.className = 'graph-topic-action';
+        action.textContent = '展开主题';
+        if (Array.from(topic.label).reduce(function (width, ch) { return width + (ch.codePointAt(0) > 127 ? 2 : 1); }, 0) > 13) button.classList.add('long-name');
+        title.appendChild(action);
+        button.append(chart,title,count);
+        list.appendChild(button);
+        function redraw() { drawTopic(chart, topic, button.matches(':hover,:focus-visible')); }
+        ['mouseenter','mouseleave','focus','blur'].forEach(function (type) { button.addEventListener(type,redraw); });
+        chart.redraw = redraw;
+        button.addEventListener('click',function () {
+          topicId = topic.id;
+          showIsolated = false;
+          positions.clear();
+          showPrompt();
+          setView('relations');
+          if (dimension === '3d') fit(true);
+          canvas.focus({preventScroll:true});
+        });
+      });
+      if (pages > 1) {
+        var pager = document.createElement('nav');
+        pager.setAttribute('aria-label','主题翻页');
+        function turn(delta, label) {
+          var button = document.createElement('button');
+          button.type = 'button'; button.textContent = label;
+          button.disabled = topicPage+delta < 1 || topicPage+delta > pages;
+          button.addEventListener('click',function () {
+            topicPage += delta;
+            renderTopics(); writeUrl(false);
+            overview.querySelector('.graph-topic').focus();
+          });
+          pager.appendChild(button);
+        }
+        turn(-1,'上一页');
+        pager.appendChild(document.createTextNode(topicPage+' / '+pages));
+        turn(1,'下一页');
+        overview.appendChild(pager);
+      }
+      list.querySelectorAll('canvas').forEach(function (chart) { chart.redraw(); });
+      announce(topics.length+' 个主题 · 第 '+topicPage+' 页');
+    }
+    new MutationObserver(function () {
+      overview.querySelectorAll('canvas').forEach(function (chart) { chart.redraw(); });
+    }).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+
+    function syncView() {
+      document.body.classList.toggle('graph-triage-mode', view === 'triage');
+      document.body.classList.toggle('graph-topic-mode', view === 'topics');
+      overview.hidden = view !== 'topics';
+      document.querySelectorAll('[data-graph-view]').forEach(function (button) {
+        button.setAttribute('aria-pressed', button.dataset.graphView === view ? 'true' : 'false');
+      });
+      document.getElementById('graph-triage-panel').hidden = view !== 'triage';
+      controls.hidden = view !== 'relations';
+    }
     function setView(next, pushHistory) {
       if (layoutTimer) { layoutTimer.stop(); layoutTimer = null; }
+      clearTimeout(settleTimer);
+      settleTimer = null;
       view = next;
-      document.body.classList.toggle('graph-triage-mode', next === 'triage');
-      document.querySelectorAll('[data-graph-view]').forEach(function (button) {
-        button.setAttribute('aria-pressed', button.dataset.graphView === next ? 'true' : 'false');
-      });
-      document.getElementById('graph-triage-panel').hidden = next !== 'triage';
-      controls.hidden = next === 'triage';
-      if (next === 'relations') render();
+      if (view === 'relations') {
+        routedTransform = null;
+        svg.classed('is-scaling is-moving', false);
+      }
+      syncView();
+      if (view !== 'triage') render();
       else announce('待连接笔记 ' + graph.nodes.filter(function (node) { return node.degree === 0; }).length + ' 篇');
       if (pushHistory !== false) writeUrl(true);
     }
+
     function clearGraphHover() {
       hoveredNodeId = hoveredEdgeId = '';
       var tip = document.getElementById('graph-tooltip');
@@ -2359,6 +2501,7 @@
       form.addEventListener('submit', function (event) {event.preventDefault(); persist('upsert');});
     }
     function fit(instant, targetScale) {
+      if (view !== 'relations') return;
       if (!activeNodes.length) return;
       var w = canvas.clientWidth || 900, h = canvas.clientHeight || 700;
       if (dimension === '3d') {
@@ -2452,11 +2595,11 @@
       if (!action) return;
       if (action === 'collapse') focusDepth = 1;
       else if (action === 'expand') focusDepth = Number.isFinite(focusDepth) ? focusDepth + 1 : 1;
-      else { focusDepth = Infinity; showIsolated = action === 'all'; }
+      else { topicId = ''; focusDepth = Infinity; showIsolated = action === 'all'; }
       updateExploreButtons();
       positions = layouts.positions(visibleNodes(), graph.links, layoutMode, canvas.clientWidth || 900,
         canvas.clientHeight || 700, layoutOptions);
-      render(positions); fit();
+      render(positions); fit(); writeUrl(true);
     });
     svg.node().addEventListener('pointerdown', function (event) {
       if (dimension !== '3d') return;
@@ -2483,7 +2626,20 @@
       if (first) { setView('relations'); showNode(first); }
     });
     document.querySelectorAll('[data-graph-view]').forEach(function (button) {
-      button.addEventListener('click', function () { setView(button.dataset.graphView); });
+      button.addEventListener('click', function () {
+        topicId = '';
+        positions.clear();
+        focusDepth = Infinity;
+        showIsolated = false;
+        showPrompt();
+        if (button === topicTab) {
+          query = ''; category = relation = '*'; timeRange = 'all';
+          if (search) search.value = '';
+          updateControls();
+        }
+        setView(button.dataset.graphView);
+        if (dimension === '3d') fit(true);
+      });
     });
     function clearSelection() {
       focusDepth = Infinity;
@@ -2496,7 +2652,19 @@
     relationFilter.addEventListener('change', function () { relation = relationFilter.value; render(); fit(); writeUrl(true); });
     if (search) {
       search.value = query;
-      search.addEventListener('input', function () { query = search.value.trim().toLowerCase(); render(); fit(); writeUrl(false); });
+      search.addEventListener('input', function () {
+        query = search.value.trim().toLowerCase();
+        var leavingOverview = view === 'topics' || !!topicId;
+        if (leavingOverview) {
+          showPrompt();
+          focusDepth = Infinity;
+          topicId = '';
+          positions.clear();
+          setView('relations', false);
+        } else render();
+        if (!leavingOverview || dimension === '3d') fit();
+        writeUrl(leavingOverview);
+      });
       search.addEventListener('keydown', function (event) {
         if (event.key === 'Escape') search.blur();
       });
@@ -2507,7 +2675,8 @@
         event.preventDefault();
         search.focus();
         if (typeof search.select === 'function') search.select();
-      } else if (event.key === '1') {
+      } else if (view === 'topics') return;
+      else if (event.key === '1') {
         event.preventDefault(); applyLayout('semantic', true);
       } else if (event.key === '2') {
         event.preventDefault(); applyLayout('concentric', true);
@@ -2525,6 +2694,9 @@
         if (selectedNodeId || selectedEdgeId) {
           event.preventDefault();
           clearSelection();
+        } else if (topicId) {
+          topicTab.click();
+          topicTab.focus();
         }
       }
     });
@@ -2557,7 +2729,13 @@
       category = restored.get('category') || '*'; relation = restored.get('relation') || '*';
       timeRange = restored.get('time') || 'all';
       selectedNodeId = restored.get('focus') || '';
-      view = restored.get('view') === 'triage' ? 'triage' : 'relations';
+      view = initialView(restored);
+      if (!topics.length && view === 'topics') view = 'relations';
+      topicId = restored.get('topic') || '';
+      topicPage = Number(restored.get('page')) || 1;
+      focusDepth = Infinity;
+      showIsolated = false;
+      positions.clear();
       dimension = restored.get('dimension') === '3d' ? '3d' : '2d';
       if (layouts.modes.includes(restored.get('layout')) && layoutMode !== restored.get('layout')) {
         layoutMode = restored.get('layout'); positions.clear(); syncLayoutSettings();
@@ -2565,13 +2743,15 @@
       window.orgMuseumGraphNetwork.dimension = dimension;
       updateDimensionControls();
       if (search) search.value = query;
-      updateControls(); setView(view, false); render();
-      if (selectedNodeId) showNode(nodeById(selectedNodeId), false); else { showPrompt(); fit(); }
+      updateControls(); setView(view, false);
+      if (view === 'relations' && selectedNodeId) showNode(nodeById(selectedNodeId), false);
+      else { showPrompt(); if (dimension === '3d') fit(true); }
     });
     var resizeTimer;
     var lastCanvasWidth = canvas.clientWidth || 900;
     var lastCanvasHeight = canvas.clientHeight || 700;
     function resizeGraph() {
+      if (view !== 'relations') return;
       if (canvas.clientWidth === lastCanvasWidth && canvas.clientHeight === lastCanvasHeight) {
         clearTimeout(resizeTimer);
         return;
@@ -2579,6 +2759,7 @@
       clearTimeout(resizeTimer);
       autoFitPending = true;
       resizeTimer = setTimeout(function () {
+        if (view !== 'relations') return;
         var width = canvas.clientWidth || 900;
         if (Math.abs(width - lastCanvasWidth) > Math.max(80, lastCanvasWidth * .2)) {
           positions = layouts.positions(visibleNodes(), graph.links, layoutMode,
