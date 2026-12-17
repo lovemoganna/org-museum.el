@@ -344,3 +344,32 @@ test('topic previews cap the spokes without losing members or inventing relation
   assert.equal(topic.neighbours.length, 6);
   assert(topic.neighbours.every(id => links.some(edge => edge.target.id === id)));
 });
+
+test('organic hub layout spreads a single large star across the available aspect ratio', () => {
+  const nodes = Array.from({length:26}, (_,i)=>({id:String(i),name:'Note '+i}));
+  const links = nodes.slice(1).map(n=>({source:'0',target:n.id}));
+  function span(width) {
+    const points = layout.positions(nodes,links,'organic',width,640);
+    const hub = points.get('0');
+    assert.equal(hub.captionSide,'south');
+    for (const side of ['east','west']) {
+      const members = [...points.values()].filter(p=>p.captionSide===side);
+      assert(members.length >= 12);
+      assert(members.every(p=>side==='east' ? p.x>hub.x : p.x<hub.x));
+      assert.equal(new Set(members.map(p=>p.y)).size,members.length);
+    }
+    return Math.max(...[...points.values()].map(p=>Math.abs(p.x-hub.x)));
+  }
+  assert(span(1300)>span(360)*2);
+  assert(!layout.positions(nodes,links,'grid',1300,640).get('0').captionSide);
+  assert(!layout.positions(nodes,links.slice(1),'organic',1300,640).get('0').captionSide);
+});
+
+test('topic thumbnails follow actual edges to second-order notes', () => {
+  const nodes = [...'abcde'].map(id=>({id,name:id,group:'Demo'}));
+  const links = ['ab','bc','cd','de'].map(([source,target])=>({source,target}));
+  const [topic] = layout.topics(nodes,links);
+  assert.equal(topic.branches.length,4);
+  assert(topic.branches.some(parent=>parent>0));
+  assert(topic.branches.every((parent,i)=>parent>=0 && parent<=i));
+});

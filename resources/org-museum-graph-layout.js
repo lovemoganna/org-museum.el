@@ -635,6 +635,33 @@
     return improveOrder(local,graph,step,function(a,b){return a!==root && b!==root;},true);
   }
 
+  // A single high-degree hub needs space for captions outside the spokes.
+  // Preserve the solver's circular neighbour order to keep related nodes together.
+  function spreadHub(group, hub, local, width, height, spacing) {
+    var origin = local.get(hub);
+    function angle(id) {
+      var p = local.get(id);
+      return Math.atan2(p.y-origin.y, p.x-origin.x);
+    }
+    var rim = group.filter(function (id) { return id !== hub; })
+      .sort(function (a,b) { return angle(a)-angle(b); });
+    var split = Math.ceil(rim.length/2);
+    var ry = Math.max(460, (split-1)*58) * spacing;
+    var w = width || 900, h = height || 700;
+    var aspect = (w - Math.min(380,w*.61)) / Math.max(240,h-100);
+    var rx = ry * Math.max(.29,Math.min(1.65,aspect));
+    origin.x = origin.y = 0;
+    [rim.slice(0,split), rim.slice(split).reverse()].forEach(function (side,i) {
+      side.forEach(function (id,index) {
+        var t = 2*index/(side.length-1)-1, p = local.get(id);
+        p.x = (i ? -1 : 1)*rx*(1-.34*t*t);
+        p.y = ry*t;
+        p.captionSide = i ? 'west' : 'east';
+      });
+    });
+    origin.captionSide = 'south';
+  }
+
   function positions(nodes, links, mode, width, height, options) {
     options = options || {};
     var spacing = Math.max(.7, Math.min(2, Number(options.spacing) || 1));
@@ -888,7 +915,14 @@
         });
       }
 
-      if (mode === 'organic') relaxOrganic(group, graph, local, step, width, height);
+      if (mode === 'organic') {
+        relaxOrganic(group, graph, local, step, width, height);
+        var hub = groupOrdered[0].id;
+        if (graph.components.length === 1 && group.length >= 12 && groupDegree(hub) === group.length-1 &&
+            (!focusedNodeId || hub === focusedNodeId)) {
+          spreadHub(group, hub, local, width, height, spacing);
+        }
+      }
       if (modes.includes(mode) && mode !== 'organic') clearMotif(local, graph, width);
       var values = Array.from(local.values());
       var minX = Math.min.apply(null, values.map(function (p) { return p.x; }));
@@ -998,7 +1032,7 @@
           result.set(node, {
             x: curX + point.x - box.minX + box.padX,
             y: curY + boxOffsetY + point.y - box.minY + box.padY,
-            z: point.z, cx: cx, cy: cy,
+            z: point.z, cx: cx, cy: cy, captionSide: point.captionSide,
             depth: point.depth != null ? point.depth : 0,
             rank: point.rank != null ? point.rank : 0,
             isRoot: focusedNodeId ? (node === focusedNodeId) : (box.isPrimary && !!point.isRoot)
@@ -1049,7 +1083,17 @@
       var label = dominant || name.split(/\s+\d+[｜|]|：/)[0] || name;
       if (used.has(label)) label = name;
       used.add(label);
-      return {id:hub, label:label, ids:new Set(ids), neighbours:Array.from(graph.adjacent.get(hub)).slice(0,6)};
+      var neighbours = Array.from(graph.adjacent.get(hub)).slice(0,6);
+      var preview = [hub].concat(neighbours);
+      for (var i=1; i<preview.length && preview.length<7; i++) {
+        graph.adjacent.get(preview[i]).forEach(function (id) {
+          if (preview.length<7 && !preview.includes(id)) preview.push(id);
+        });
+      }
+      var branches = preview.slice(1).map(function (id) {
+        return preview.findIndex(function (other) { return graph.adjacent.get(id).has(other); });
+      });
+      return {id:hub, label:label, ids:new Set(ids), neighbours:neighbours, branches:branches};
     });
   }
 

@@ -156,6 +156,20 @@
       '<button type="button" data-explore="connected">关系网络</button>' +
       '<button type="button" data-explore="all">显示全部</button>';
     controls.appendChild(explore);
+    var toolsButton = document.createElement('button');
+    toolsButton.type = 'button';
+    toolsButton.className = 'graph-tools-toggle';
+    toolsButton.textContent = '筛选与布局';
+    toolsButton.setAttribute('aria-expanded','false');
+    controls.appendChild(toolsButton);
+    toolsButton.addEventListener('click',function () {
+      var expanded = document.body.classList.toggle('graph-tools-open');
+      toolsButton.setAttribute('aria-expanded',String(expanded));
+      toolsButton.textContent = expanded ? '收起工具' : '筛选与布局';
+      if (!expanded) document.querySelectorAll('.graph-commandbar details').forEach(function (item) {
+        item.open = false;
+      });
+    });
 
     var workspace = canvas.closest('.museum-graph-workspace');
     var overview = document.createElement('section');
@@ -388,7 +402,8 @@
       var bh = Math.max(maxY - minY + marginY * 2, 80);
       var safePad = 32;
       // Reserve room for outward-facing labels on the outermost nodes.
-      var labelPad = Math.min(86, w * .10);
+      var spread = nodesOrPoints.some(function (n) { return n.captionSide; });
+      var labelPad = spread ? Math.min(w*.30, w<600 ? 104 : 175) : Math.min(86, w * .10);
       var availableW = Math.max(120, w - labelPad * 2);
       var availableH = Math.max(120, h - safePad * 2);
       var fitScale = Math.min(availableW / bw, availableH / bh);
@@ -1057,9 +1072,12 @@
         if (show) {
           // Convert screen pixels to SVG units so overview labels stay legible.
           var size = isNodeRoot(node) ? 15 : 13;
-          var title = graphTitle(node.name, scale < .55, width < 600);
+          var title = graphTitle(node.name, scale < .55 || !!node.captionSide, width < 600);
           if (isNodeRoot(node) && scale < .55) {
             title = graphTitle((node.name || '').split(/：| · /)[0], true, width < 600);
+          }
+          if (node.captionSide && width < 345 && Array.from(title).length > 5) {
+            title = Array.from(title).slice(0,4).join('') + '…';
           }
           if (entry.text.node().textContent !== title) entry.text.text(title);
           entry.text.style('font-size', size / s + 'px').style('stroke-width', 3.5 / s + 'px');
@@ -1101,6 +1119,7 @@
           candidates.forEach(function (box,index) {
             box.width=w;box.height=h;box.id=node.id;
             var cost=index*.4-(box.side===node._labelSide ? .25 : 0);
+            if (dimension === '2d' && box.side === node.captionSide) cost-=500;
             if(box.x<4 || box.y<4 || box.x+w>width-4 || box.y+h>height-4)return;
             var ownDistance = Math.hypot(Math.max(box.x-p.x,0,p.x-box.x-w),Math.max(box.y-p.y,0,p.y-box.y-h));
             centers.forEach(function (center,id) {
@@ -1306,15 +1325,21 @@
           var hop = getEdgeHop(edge);
           return hop > focusDepth || !Number.isFinite(hop);
         });
+      // Coincident arrowheads at a busy hub obscure the node. Reveal them on
+      // individual edge inspection while keeping the outer arrows visible.
+      var hub = canvas.classList.contains('graph-spread-hub') &&
+        activeNodes.find(function (node) { return node.captionSide === 'south'; });
       edgeSelection.select('.graph-network-edge-line')
         .attr('marker-end', function (edge) {
           if (!edgeMath.flow(edge).atEnd) return null;
           var isHighlight = isEdgeFocused(edge) || isEdgeHovered(edge);
+          if (hub && !isHighlight && edgeTarget(edge) === hub.id) return null;
           return getEdgeMarker(edge, isHighlight, lineageData);
         })
         .attr('marker-start', function (edge) {
           if (!edgeMath.flow(edge).atStart) return null;
           var isHighlight = isEdgeFocused(edge) || isEdgeHovered(edge);
+          if (hub && !isHighlight && edgeSource(edge) === hub.id) return null;
           return getEdgeMarker(edge, isHighlight, lineageData);
         });
       if (nodeSelection) {
@@ -1421,7 +1446,8 @@
           badge.style('display', 'none');
           return;
         }
-        if (labelPolicy === 'auto' && !isFocusedEdge && !isConnectedToFocus && !isCustomSemantic) {
+        if (labelPolicy === 'auto' && !isFocusedEdge && !isCustomSemantic &&
+            (!isConnectedToFocus || canvas.classList.contains('graph-spread-hub'))) {
           label.style('display', 'none');
           badge.style('display', 'none');
           return;
@@ -1528,6 +1554,7 @@
           positions.get(node.id) || starting.get(node.id) || {x: w / 2, y: h / 2, z: 0};
         return Object.assign({}, node, starting.get(node.id), position);
       });
+      canvas.classList.toggle('graph-spread-hub', dimension === '2d' && activeNodes.some(function (n) { return n.captionSide; }));
       if (activeNodes.length) {
         camera.centerX = (Math.min.apply(null, activeNodes.map(function (node) { return node.x; })) +
           Math.max.apply(null, activeNodes.map(function (node) { return node.x; }))) / 2;
@@ -1567,7 +1594,11 @@
         return edge.id === selectedEdgeId || edge.id === hoveredEdgeId ||
           (edge.edges && edge.edges.some(function (sub) { return sub.id === selectedEdgeId || sub.id === hoveredEdgeId; }));
       }
+      var hub = activeNodes.find(function (node) { return node.captionSide === 'south'; });
       edgeSelection
+        .classed('is-spoke', function (edge) {
+          return !!hub && (edgeSource(edge) === hub.id || edgeTarget(edge) === hub.id);
+        })
         .classed('is-trunk', function (edge) { return (edge.tier = edgeTier(edge)) === 'trunk'; })
         .classed('is-branch', function (edge) { return (edge.tier = edgeTier(edge)) === 'branch'; })
         .classed('is-leaf', function (edge) { return (edge.tier = edgeTier(edge)) === 'leaf'; })
@@ -2005,29 +2036,43 @@
       document.getElementById('graph-isolated-count').textContent = isolatedList.length;
       document.getElementById('graph-zero-notice').hidden = graph.links.length !== 0;
     }
-    // The thumbnail samples direct neighbours only. Opening it uses the full component.
+    // Preview a small connected sample. Opening it uses the full component.
     function drawTopic(chart, topic, active) {
       var ctx = chart.getContext('2d'), style = getComputedStyle(chart);
       var ink = style.getPropertyValue('--topic-node');
       var n = topic.neighbours.length;
       ctx.setTransform(2,0,0,2,200,140);
       ctx.clearRect(-100,-70,200,140);
-      var start = n === 1 ? 0 : -.45 + (topic.ids.size % 5) * .16;
-      var cx = n === 1 ? -50 : 0;
-      topic.neighbours.forEach(function (id, i) {
-        var angle = start + i * 2 * Math.PI / n + .12*Math.sin(i*3.7);
-        var x = n === 1 ? 50 : 86 * Math.cos(angle);
-        var y = 59 * Math.sin(angle);
+      var cx = n === 1 ? -54 : 0;
+      var points = [{x:cx,y:0}];
+      var start = n === 2 ? -.55 : -.45 + (topic.ids.size % 5) * .16;
+      topic.branches.forEach(function (parent,i) {
+        var from = points[parent];
+        var angle = start + i*2*Math.PI/n + .12*Math.sin(i*3.7);
+        var x = n === 1 ? 54 : 84*Math.cos(angle), y = n === 1 ? 0 : 58*Math.sin(angle);
+        if (parent) {
+          // Put the next real branch in the nearest free part of the perimeter.
+          var best = Infinity;
+          for (var slot=0; slot<24; slot++) {
+            var a = slot*Math.PI/12, tx = 86*Math.cos(a), ty = 60*Math.sin(a);
+            var clearance = Math.min.apply(null,points.map(function (p) { return Math.hypot(tx-p.x,ty-p.y); }));
+            var score = Math.hypot(tx-from.x,ty-from.y) + Math.max(0,50-clearance)*4;
+            if (score<best) { best=score; x=tx; y=ty; }
+          }
+        }
+        points.push({x:x,y:y});
         ctx.beginPath();
-        ctx.moveTo(cx,0);
+        ctx.moveTo(from.x,from.y);
         var bend = i % 2 ? -.16 : .18;
-        ctx.quadraticCurveTo((cx+x)/2-y*bend, y/2+(x-cx)*bend, x,y);
+        ctx.quadraticCurveTo((from.x+x)/2-(y-from.y)*bend, (from.y+y)/2+(x-from.x)*bend, x,y);
         ctx.strokeStyle = style.getPropertyValue(active && i%3 !== 0 ?
           (i%2 ? '--graph-upstream' : '--graph-downstream') : '--topic-line');
         ctx.lineWidth = active ? 1.6 : 1.25;
         ctx.stroke();
+      });
+      points.slice(1).forEach(function (point) {
         ctx.beginPath();
-        ctx.arc(x,y,6,0,2*Math.PI);
+        ctx.arc(point.x,point.y,6,0,2*Math.PI);
         ctx.fillStyle = ink;
         ctx.fill();
       });
@@ -2102,6 +2147,8 @@
     }).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 
     function syncView() {
+      if (view !== 'relations' && document.body.classList.contains('graph-tools-open')) toolsButton.click();
+      document.body.classList.toggle('graph-reading-mode', view === 'relations');
       document.body.classList.toggle('graph-triage-mode', view === 'triage');
       document.body.classList.toggle('graph-topic-mode', view === 'topics');
       overview.hidden = view !== 'topics';
@@ -2761,7 +2808,8 @@
       resizeTimer = setTimeout(function () {
         if (view !== 'relations') return;
         var width = canvas.clientWidth || 900;
-        if (Math.abs(width - lastCanvasWidth) > Math.max(80, lastCanvasWidth * .2)) {
+        if (Math.abs(width - lastCanvasWidth) > Math.max(80, lastCanvasWidth * .2) ||
+            (canvas.classList.contains('graph-spread-hub') && !activeNodes.some(function (n) { return n.fx != null; }))) {
           positions = layouts.positions(visibleNodes(), graph.links, layoutMode,
             width, canvas.clientHeight || 700, layoutOptions);
         }
