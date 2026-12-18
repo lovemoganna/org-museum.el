@@ -918,7 +918,8 @@
       if (mode === 'organic') {
         relaxOrganic(group, graph, local, step, width, height);
         var hub = groupOrdered[0].id;
-        if (graph.components.length === 1 && group.length >= 12 && groupDegree(hub) === group.length-1 &&
+        // Keep the two arcs when a few notes are linked through a neighbour.
+        if (graph.components.length === 1 && group.length >= 12 && groupDegree(hub) >= .75*(group.length-1) &&
             (!focusedNodeId || hub === focusedNodeId)) {
           spreadHub(group, hub, local, width, height, spacing);
         }

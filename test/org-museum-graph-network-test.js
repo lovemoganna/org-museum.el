@@ -363,6 +363,11 @@ test('organic hub layout spreads a single large star across the available aspect
   assert(span(1300)>span(360)*2);
   assert(!layout.positions(nodes,links,'grid',1300,640).get('0').captionSide);
   assert(!layout.positions(nodes,links.slice(1),'organic',1300,640).get('0').captionSide);
+  // A connected topic can contain second-level notes. A chain has no dominant hub.
+  const indirect = links.map((edge,i)=>i<5 ? {source:'6',target:edge.target} : edge);
+  assert.equal(layout.positions(nodes,indirect,'organic',360,640).get('0').captionSide,'south');
+  const chain = links.map((edge,i)=>({source:String(i),target:edge.target}));
+  assert(!layout.positions(nodes,chain,'organic',360,640).get('1').captionSide);
 });
 
 test('topic thumbnails follow actual edges to second-order notes', () => {

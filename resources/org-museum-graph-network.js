@@ -1076,8 +1076,10 @@
           if (isNodeRoot(node) && scale < .55) {
             title = graphTitle((node.name || '').split(/：| · /)[0], true, width < 600);
           }
-          if (node.captionSide && width < 345 && Array.from(title).length > 5) {
-            title = Array.from(title).slice(0,4).join('') + '…';
+          if (node.captionSide && width < 600) {
+            var limit = node.captionSide === 'south' ? (width < 345 ? 4 : 5) : (width < 345 ? 5 : 7);
+            var chars = Array.from(title);
+            if (chars.length > limit) title = chars.slice(0,limit-1).join('').trimEnd() + '…';
           }
           if (entry.text.node().textContent !== title) entry.text.text(title);
           entry.text.style('font-size', size / s + 'px').style('stroke-width', 3.5 / s + 'px');
