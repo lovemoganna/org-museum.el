@@ -13,6 +13,21 @@ SPEC = importlib.util.spec_from_file_location("pipeline", ENGINE / "tools/museum
 m = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(m)
 
+class TutorialCatalog(unittest.TestCase):
+    def test_rendered_sql_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / 'pages').mkdir()
+            page = site / 'pages/one.html'
+            page.write_text('<article class="article-container" data-page-title="A &amp; B">'
+                            '<pre class="src src-sql"></pre><pre class="src src-duckdb"></pre>'
+                            '</article><pre class="src-sql"></pre>')
+            (site / 'pages/two.html').write_text('&lt;pre class="src-sql"&gt;')
+            m.write_sql_catalog(site)
+            self.assertEqual(json.loads((site / 'sql-tutorials.json').read_text()),
+                             [dict(path="pages/one.html", title="A & B", count=2)])
+
+
 class LegacyAssets(unittest.TestCase):
     def test_export_cleanup_cannot_remove_preserved_page_assets(self):
         with tempfile.TemporaryDirectory(prefix="museum-legacy-assets-") as temporary:

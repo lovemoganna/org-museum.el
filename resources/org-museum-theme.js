@@ -2341,3 +2341,28 @@
   window.addEventListener('storage',function(e){if(e.key==='org-museum-player-owner'&&e.newValue&&!e.newValue.startsWith(owner+':')&&audio&&!audio.paused){audio.pause();notice.textContent='已在另一个标签页播放，此处暂停。';}});
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ready,{once:true});else ready();
 })();
+
+// Only published SQL lessons have an entry in the editor's tutorial catalog.
+(function () {
+  function linkTutorial() {
+    var prefix = '/org-notes/pages/';
+    if (location.hostname !== 'lovemoganna.github.io' || !location.pathname.startsWith(prefix)) return;
+    var article = document.querySelector('article.article-container');
+    var heading = article && article.querySelector('h1.title');
+    if (!heading || article.querySelector('.museum-sql-study')) return;
+    var count = article.querySelectorAll('pre.src-sql, pre.src-duckdb').length;
+    if (!count) return;
+    var target = new URL('/DuckDB_Editor_Pro/', location.origin);
+    target.searchParams.set('tutorial', decodeURIComponent(location.pathname.slice('/org-notes/'.length)));
+    var link = document.createElement('a');
+    link.className = 'museum-sql-study';
+    link.href = target.href;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = '在 DuckDB 中学习 ↗  ·  ' + count + ' 段 SQL';
+    link.style.cssText = 'display:inline-block;padding:.45em .9em;border:1px solid currentColor;border-radius:.5em;font-size:.9rem;margin:0 0 1.25rem';
+    heading.after(link);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', linkTutorial, {once:true});
+  else linkTutorial();
+})();

@@ -229,6 +229,39 @@ def check_site(output: Path, new_records: list):
                 if unquote(url.fragment) not in parsed[destination]:
                     raise Invalid(f"build: unresolved fragment from {path.relative_to(output)}")
 
+def write_sql_catalog(site: Path):
+    """Index only rendered SQL, including legacy articles, without copying Org sources."""
+    class Article(HTMLParser):
+        title = ""
+        count = 0
+        inside = False
+
+        def handle_starttag(self, tag, attrs):
+            values = dict(attrs)
+            classes = (values.get("class") or "").split()
+            if tag == "article" and "article-container" in classes:
+                self.inside = True
+                self.title = values.get("data-page-title") or ""
+            if self.inside and tag == "pre" and {"src-sql", "src-duckdb"}.intersection(classes):
+                self.count += 1
+
+        def handle_endtag(self, tag):
+            if tag == "article":
+                self.inside = False
+
+    entries = []
+    for path in sorted((site / "pages").rglob("*.html")):
+        text = path.read_text(encoding="utf-8")
+        if "src-sql" not in text and "src-duckdb" not in text:
+            continue
+        page = Article()
+        page.feed(text)
+        if page.count:
+            entries.append(dict(path=path.relative_to(site).as_posix(),
+                                title=page.title or path.stem, count=page.count))
+    (site / "sql-tutorials.json").write_text(json.dumps(entries, ensure_ascii=False), encoding="utf-8")
+
+
 def build(root: Path, engine: Path, output: Path, emacs: str):
     root, engine, output = root.resolve(), engine.resolve(), output.resolve()
     if output.exists():
@@ -311,6 +344,7 @@ def build(root: Path, engine: Path, output: Path, emacs: str):
                            f'<meta name="museum-source-path" content="{html.escape(record["path"], quote=True)}">'
                            f'<link rel="alternate" type="text/org" href="{html.escape(record["sourceUrl"], quote=True)}">')
                 path.write_text(text.replace("</head>", marker + "</head>", 1), encoding="utf-8")
+        write_sql_catalog(candidate)
         (candidate / ".nojekyll").touch()
         for path in candidate.rglob("*"):
             if path.is_file() and path.suffix.lower() in {".html", ".js", ".css", ".json", ".txt"}:
