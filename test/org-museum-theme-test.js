@@ -216,9 +216,11 @@ system.systemButton.click(); assert.equal(system.document.documentElement.datase
 media.matches=true;systemChanged();assert.equal(system.document.documentElement.dataset.theme,'dark');
 // Execute the actual lane allocation against same-day and sparse records.
 const source=fs.readFileSync(path.join(root,'org-museum.el'),'utf8');
-// Keep the prose measure independent of the full-width data and media lane.
-assert(css.includes('--museum-prose-width: calc(44 * var(--museum-type-body))'));
-assert(css.includes('max-width: var(--museum-prose-width)'));
+// Text and diagrams share the configured article width, including in zen mode.
+assert(!css.includes('--museum-prose-width'));
+assert.match(css,/#content\.museum-article-layout > \.article-container\s*\{[^}]*width: min\(100%, var\(--museum-article-max-width\)\)/);
+assert.match(css,/#content \.article-container \.museum-asset-image > img\s*\{[^}]*width: 100%;[^}]*height: auto;[^}]*max-height: none;/);
+assert.match(css,/\.museum-table-scroll\s*\{[^}]*max-width: 100%;[^}]*overflow-x: auto;/);
 assert(css.includes('.museum-reading-more[aria-expanded="false"]'));
 for (const runtime of [source,fs.readFileSync(path.join(root,'resources/org-museum-article.js'),'utf8')]) {
  // A deferred article script runs at interactive, before media finishes loading.

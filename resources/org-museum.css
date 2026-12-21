@@ -17231,8 +17231,6 @@ pre.org-museum-results, pre.org-museum-results code, .museum-org-result-line { f
   #content.museum-article-layout > .article-container {
     /* Keep text size independent of viewport width and respect browser zoom. */
     --museum-type-body: 1rem;
-    --museum-prose-width: calc(44 * var(--museum-type-body));
-    --museum-prose-inset: max(0px, (100% - var(--museum-prose-width)) / 2);
     --museum-type-meta: 0.8125rem;
     width: min(100%, var(--museum-article-max-width));
     margin-inline: auto;
@@ -17243,16 +17241,13 @@ pre.org-museum-results, pre.org-museum-results code, .museum-org-result-line { f
   html[data-reading-size="sm"] #content.museum-article-layout > .article-container { --museum-type-body: 0.875rem; }
   html[data-reading-size="lg"] #content.museum-article-layout > .article-container { --museum-type-body: 1.0625rem; }
   html[data-reading-size="xl"] #content.museum-article-layout > .article-container { --museum-type-body: 1.1875rem; }
-  /* Limit only the prose flow. Tables, figures and source blocks retain
-     the configured article width, including when the outline is pinned. */
-  #content .article-container :is(.outline-2, .outline-3, .outline-4, .outline-5, .outline-6) > :is(h2,h3,h4,h5,h6),
-  #content :is(.article-container, [class^="outline-text-"]) > :is(p,ul,ol,dl,blockquote,pre.museum-inline-example):not(:has(img,video,table,pre)),
-  #content .article-container > :is(.title,.museum-reading-actions,.museum-article-view-toolbar,.museum-article-meta-disclosure) {
-    max-width: var(--museum-prose-width);
-    margin-inline: auto;
-    box-sizing: border-box;
+  /* The article owns the measure. Keep full diagrams on the same edges
+     as prose and table frames, even on short landscape screens. */
+  #content .article-container .museum-asset-image > img {
+    width: 100%;
+    height: auto;
+    max-height: none;
   }
-  #content .article-container .museum-asset-image > img { margin-inline: auto; }
   #content .article-container > .title { font-size: clamp(1.625rem, 2.7vw, 2rem); margin: 0 auto 14px; }
   #content .article-container :is([class^="outline-text-"], .outline-2) > p { margin-bottom: 1em; }
   #content .museum-article-meta { margin-bottom: 10px; padding-bottom: 12px; }
@@ -17319,10 +17314,9 @@ pre.org-museum-results, pre.org-museum-results code, .museum-org-result-line { f
   #content .museum-article-toc-trigger {
     position: static;
     float: right;
-    margin: 0 var(--museum-prose-inset) 6px 14px;
+    margin: 0 0 6px 14px;
     box-shadow: none;
   }
-  #content .museum-article-meta { margin-inline: var(--museum-prose-inset); }
   #content .museum-reading-actions { clear: both; }
   body.museum-toc-pinned .museum-article-toc-trigger { display: none !important; }
   #org-museum-right-sidebar .toc-sidebar-header button,
