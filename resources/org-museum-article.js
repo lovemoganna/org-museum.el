@@ -632,11 +632,14 @@ function initLearningHub(){
 }
 
 // Reading controls must not wait for slow images, fonts, or attachments.
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initCodeBlocks,{once:true});
-else initCodeBlocks();
+function initReadingControls(){
+  initReadingActions();
+  initCodeBlocks();
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initReadingControls,{once:true});
+else initReadingControls();
 
 window.addEventListener('load',function(){
-  initReadingActions();
   initLearningHub();
   initHeadingAnchors();
   initScrollSpy();

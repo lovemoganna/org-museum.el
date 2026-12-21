@@ -221,6 +221,16 @@ assert(css.includes('--museum-prose-width: calc(44 * var(--museum-type-body))'))
 assert(css.includes('max-width: var(--museum-prose-width)'));
 assert(css.includes('.museum-reading-more[aria-expanded="false"]'));
 for (const runtime of [source,fs.readFileSync(path.join(root,'resources/org-museum-article.js'),'utf8')]) {
+ // A deferred article script runs at interactive, before media finishes loading.
+ const start=runtime.indexOf('// Reading controls must not wait');
+ const ready=runtime.slice(start,runtime.indexOf("window.addEventListener('load'",start));
+ for(const readyState of ['loading','interactive','complete']){
+   const calls=[],events={};
+   vm.runInNewContext(ready,{document:{readyState,addEventListener:(name,fn)=>{events[name]=fn;}},
+     initReadingActions:()=>calls.push('actions'),initCodeBlocks:()=>calls.push('code')});
+   if(readyState==='loading')events.DOMContentLoaded();
+   assert.deepStrictEqual(calls.sort(),['actions','code']);
+ }
  assert(runtime.includes("more.className='museum-reading-more'"));
  assert(runtime.includes("more.setAttribute('aria-expanded',String(open))"));
 }
