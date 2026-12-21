@@ -16949,6 +16949,8 @@ button, .museum-settings-segment-btn, .museum-theme-segment-btn, .pathway-step, 
 }
 
 .article-container h2 .section-number-2 {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-family: var(--font-technical);
   font-size: 0.68em;
   font-weight: 600;
@@ -17228,7 +17230,8 @@ pre.org-museum-results, pre.org-museum-results code, .museum-org-result-line { f
   }
   #content.museum-article-layout > .article-container {
     /* Keep text size independent of viewport width and respect browser zoom. */
-    --museum-type-body: 0.9375rem;
+    --museum-type-body: 1rem;
+    --museum-prose-width: calc(44 * var(--museum-type-body));
     --museum-type-meta: 0.8125rem;
     width: min(100%, var(--museum-article-max-width));
     margin-inline: auto;
@@ -17239,11 +17242,20 @@ pre.org-museum-results, pre.org-museum-results code, .museum-org-result-line { f
   html[data-reading-size="sm"] #content.museum-article-layout > .article-container { --museum-type-body: 0.875rem; }
   html[data-reading-size="lg"] #content.museum-article-layout > .article-container { --museum-type-body: 1.0625rem; }
   html[data-reading-size="xl"] #content.museum-article-layout > .article-container { --museum-type-body: 1.1875rem; }
-  #content .article-container > .title { font-size: clamp(1.625rem, 2.7vw, 2rem); margin: 0 0 14px; }
+  /* Limit only the prose flow. Tables, figures and source blocks retain
+     the configured article width, including when the outline is pinned. */
+  #content .article-container :is(.outline-2, .outline-3, .outline-4, .outline-5, .outline-6) > :is(h2,h3,h4,h5,h6),
+  #content :is(.article-container, [class^="outline-text-"]) > :is(p,ul,ol,dl,blockquote,pre.museum-inline-example):not(:has(img,video,table,pre)),
+  #content .article-container > :is(.title,.museum-reading-actions,.museum-article-view-toolbar,.museum-article-meta-disclosure) {
+    max-width: var(--museum-prose-width);
+    margin-inline: auto;
+    box-sizing: border-box;
+  }
+  #content .article-container > .title { font-size: clamp(1.625rem, 2.7vw, 2rem); margin: 0 auto 14px; }
   #content .article-container :is([class^="outline-text-"], .outline-2) > p { margin-bottom: 1em; }
   #content .museum-article-meta { margin-bottom: 10px; padding-bottom: 12px; }
   #content .museum-reading-actions { margin-bottom: 18px; padding-bottom: 8px; }
-  #content .museum-article-view-toolbar { margin: 8px 0 16px; }
+  #content .museum-article-view-toolbar { margin: 8px auto 16px; }
   #content pre.museum-inline-example.org-museum-code-expanded {
     background: var(--museum-paper-soft);
     border: 0;
@@ -17305,7 +17317,7 @@ pre.org-museum-results, pre.org-museum-results code, .museum-org-result-line { f
   #content .museum-article-toc-trigger {
     position: static;
     float: right;
-    margin: 0 0 6px 14px;
+    margin: 0 max(0px, (100% - var(--museum-prose-width)) / 2) 6px 14px;
     box-shadow: none;
   }
   #content .museum-reading-actions { clear: both; }
@@ -17331,9 +17343,34 @@ pre.org-museum-results, pre.org-museum-results code, .museum-org-result-line { f
   #content pre.museum-inline-example.org-museum-code-expanded > code { grid-area: 2 / 1 / auto / -1; }
 }
 @media screen and (max-width: 820px) {
-  .org-museum-page #main-scroll:has(.museum-article-layout) { padding-top: 12px; }
+  .org-museum-page #main-scroll:has(.museum-article-layout) { padding-top: 4px; }
   #main-scroll .museum-reading-actions { font-size: 12px; gap: 0; justify-content: space-between; }
   #main-scroll .museum-reading-actions :is(button, a) { padding-inline: 2px; }
   #main-scroll .museum-reading-action-status:empty { display: none; }
   .org-museum-page .reading-restore-notice { top: auto; bottom: max(12px, env(safe-area-inset-bottom)); }
+}
+
+#content .museum-reading-actions .museum-reading-more { display: none; }
+@media screen and (max-width: 820px) {
+  /* Keep all controls reachable on older pages without the disclosure. */
+  #content .museum-reading-actions .museum-reading-more {
+    display: inline-flex;
+    min-width: 44px;
+    justify-content: center;
+  }
+  #main-scroll #content .article-container:has(.museum-reading-more[aria-expanded="false"]) {
+    & > .museum-article-meta-disclosure,
+    & > .museum-article-view-toolbar,
+    & > .museum-reading-actions > :not([data-reading-return],.museum-reading-more) {
+      display: none;
+    }
+    & > .museum-reading-actions {
+      clear: none;
+      margin-bottom: 6px;
+      padding-bottom: 0;
+      font-size: 14px;
+    }
+    & > .museum-article-toc-trigger { float: right; }
+    & > .title { clear: both; margin-bottom: 10px; }
+  }
 }

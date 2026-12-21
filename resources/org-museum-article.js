@@ -342,6 +342,13 @@ function initReadingActions(){
     var button=document.createElement('button');button.type='button';button.textContent=label;button.dataset.label=label;
     button.addEventListener('click',function(){handler(button);});nav.appendChild(button);return button;
   }
+  var more=action('更多',function(button){
+    var open=button.getAttribute('aria-expanded')!=='true';
+    more.setAttribute('aria-expanded',String(open));
+    more.textContent=open?'收起':'更多';
+  });
+  more.className='museum-reading-more';
+  more.setAttribute('aria-expanded','false');
   action('复制链接',function(button){
     var url=new URL(location.href);url.search='';copy(url.href,button);
   });

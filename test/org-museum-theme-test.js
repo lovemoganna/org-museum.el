@@ -216,6 +216,14 @@ system.systemButton.click(); assert.equal(system.document.documentElement.datase
 media.matches=true;systemChanged();assert.equal(system.document.documentElement.dataset.theme,'dark');
 // Execute the actual lane allocation against same-day and sparse records.
 const source=fs.readFileSync(path.join(root,'org-museum.el'),'utf8');
+// Keep the prose measure independent of the full-width data and media lane.
+assert(css.includes('--museum-prose-width: calc(44 * var(--museum-type-body))'));
+assert(css.includes('max-width: var(--museum-prose-width)'));
+assert(css.includes('.museum-reading-more[aria-expanded="false"]'));
+for (const runtime of [source,fs.readFileSync(path.join(root,'resources/org-museum-article.js'),'utf8')]) {
+ assert(runtime.includes("more.className='museum-reading-more'"));
+ assert(runtime.includes("more.setAttribute('aria-expanded',String(open))"));
+}
 // The desktop rail must require an explicit click, even on ultrawide screens.
 assert(css.includes('body.org-museum-page:not(.museum-toc-pinned) #org-museum-right-sidebar'));
 assert(!css.includes('body:not(.zen-mode) .museum-article-toc-trigger { display: none'));
