@@ -68,7 +68,14 @@
     pre.insertBefore(label, code);
     pre.insertBefore(toggle, code);
     pre.insertBefore(copy, code);
-    if(window.orgMuseumAllCodeExpanded)pre.museumSetCodeExpanded(true);
+    // Keep short examples readable in context. Explicit fold-all still wins.
+    if (window.orgMuseumAllCodeExpanded === undefined && pre.closest('.article-container')) {
+      var sample = code.textContent.trim();
+      if (language === 'plaintext' && sample.length <= 160 && !sample.includes('\n')) {
+        pre.classList.add('museum-inline-example');
+      }
+      if (sample.length <= 480 && sample.split('\n').length <= 8) pre.museumSetCodeExpanded(true);
+    } else if (window.orgMuseumAllCodeExpanded) pre.museumSetCodeExpanded(true);
     if(window.orgMuseumSyncExpandAll)window.orgMuseumSyncExpandAll();
   };
 

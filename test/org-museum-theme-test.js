@@ -143,6 +143,29 @@ function themeFixture(url,stored,blocked=false,homeHref=null,media=null){
  const context={window,document,localStorage:store,URL,location:new URL(url),history};vm.runInNewContext(themeSource,context);
  return {document,window,button,systemButton,listeners,history,returnLink,context,documentListeners};
 }
+// Short examples must not disappear between the introduction and its analysis.
+for (const [language,text,inArticle,bulk,visible] of [
+ ['plaintext','一个例句。',true,undefined,true],
+ ['sql','select 1;',true,undefined,true],
+ ['sql','select 1;\n'.repeat(9),true,undefined,false],
+ ['plaintext','长'.repeat(481),true,undefined,false],
+ ['plaintext','短句',false,undefined,false],
+ ['sql','select 1;',true,false,false],
+ ['sql','select 1;\n'.repeat(9),true,true,true],
+]) {
+ const {window,document}=themeFixture('https://example.test/pages/test.html',null);
+ document.createElement=()=>({setAttribute(name,value){this[name]=value;}});
+ const nodes=[],classList={add(){},toggle(){}};
+ const pre={dataset:{},classList,closest:()=>inArticle,insertBefore:node=>nodes.push(node)};
+ const code={id:'sample',textContent:text,classList};
+ window.orgMuseumAllCodeExpanded=bulk;
+ window.orgMuseumPrepareCodeBlock(pre,code,language);
+ assert.equal(code.hidden,!visible);
+ assert.equal(nodes[1]['aria-expanded'],String(visible));
+ nodes[1].onclick();
+ assert.equal(code.hidden,visible);
+ assert.equal(code.textContent,text);
+}
 const duplicateTheme=themeFixture('https://example.test/index.html','dark');
 const bindingsBefore=duplicateTheme.documentListeners.length;
 assert(bindingsBefore>0);
@@ -193,6 +216,14 @@ system.systemButton.click(); assert.equal(system.document.documentElement.datase
 media.matches=true;systemChanged();assert.equal(system.document.documentElement.dataset.theme,'dark');
 // Execute the actual lane allocation against same-day and sparse records.
 const source=fs.readFileSync(path.join(root,'org-museum.el'),'utf8');
+// The desktop rail must require an explicit click, even on ultrawide screens.
+assert(css.includes('body.org-museum-page:not(.museum-toc-pinned) #org-museum-right-sidebar'));
+assert(!css.includes('body:not(.zen-mode) .museum-article-toc-trigger { display: none'));
+for (const runtime of [source,fs.readFileSync(path.join(root,'resources/org-museum-article.js'),'utf8')]) {
+ assert(runtime.includes("classList.toggle('museum-toc-pinned',open)"));
+ assert(runtime.includes("classList.remove('museum-toc-pinned')"));
+}
+assert(!fs.readFileSync(path.join(root,'resources/org-museum-ai.js'),'utf8').includes('museum-toc-hover'));
 const begin=source.indexOf('var laneLast=[]'),end=source.indexOf('var groups=layer.append',begin);
 const allocation=source.slice(begin,end).replace(/if\(laneLast.length>12\)[\s\S]*$/,'');
 for(const [count,spacing,dense] of [[1,0,false],[12,0,false],[13,0,true],[100,0,true],[40,150,false]]){

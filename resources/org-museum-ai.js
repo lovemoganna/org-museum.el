@@ -31,7 +31,6 @@
   function article() {
     var trigger = one("[data-ai-toggle]");
     var panel = one("#museum-ai-panel");
-    var toc = one("#org-museum-right-sidebar");
     if (!panel) return;
     // Published legacy HTML is preserved by the source publishing pipeline.
     // Retire its old launcher as well; keyboard access remains available.
@@ -794,40 +793,6 @@
     window.addEventListener("pageshow", function () { setOpen(false, false); });
     setOpen(false, false);
     renderChat();
-    if (toc) {
-      var tocButtons = all("[data-toc-toggle]");
-      var hoverTimer;
-      function desktopHover() { return matchMedia("(hover: hover) and (min-width: 1440px)").matches; }
-      function showToc() {
-        if (desktopHover()) {
-          clearTimeout(hoverTimer); document.body.classList.add("museum-toc-hover");
-          tocButtons.forEach(function (button) { button.setAttribute("aria-expanded", "true"); });
-        }
-      }
-      function hideToc() {
-        if (desktopHover()) hoverTimer = setTimeout(function () {
-          if (!toc.contains(document.activeElement) && !tocButtons.includes(document.activeElement))
-            document.body.classList.remove("museum-toc-hover");
-          if (!document.body.classList.contains("museum-toc-hover"))
-            tocButtons.forEach(function (button) { button.setAttribute("aria-expanded", "false"); });
-        }, 220);
-      }
-      tocButtons.forEach(function (button) {
-        button.addEventListener("mouseenter", showToc);
-        button.addEventListener("focus", showToc);
-        button.addEventListener("mouseleave", hideToc);
-      });
-      toc.addEventListener("mouseenter", showToc);
-      toc.addEventListener("mouseleave", hideToc);
-      toc.addEventListener("focusin", showToc);
-      toc.addEventListener("focusout", hideToc);
-      document.addEventListener("keydown", function (event) {
-        if (event.key === "Escape") {
-          document.body.classList.remove("museum-toc-hover");
-          tocButtons.forEach(function (button) { button.setAttribute("aria-expanded", "false"); });
-        }
-      });
-    }
   }
 
   function center() {
