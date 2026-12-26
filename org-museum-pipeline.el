@@ -5,6 +5,40 @@
 
 (defvar org-museum-pipeline--legacy nil)
 (defvar org-museum-pipeline--paths nil)
+(defvar org-museum-pipeline--page-paths nil)
+(defvar org-museum-pipeline--outputs nil)
+(defvar org-museum-pipeline--aliases nil)
+
+(defun org-museum-pipeline--alias-index (original pages)
+  "Reuse the immutable staged source aliases until legacy pages are added."
+  (let ((entry (gethash pages org-museum-pipeline--aliases)))
+    (unless (eql (car-safe entry) (hash-table-count pages))
+      (setq entry (cons (hash-table-count pages) (funcall original pages)))
+      (puthash pages entry org-museum-pipeline--aliases))
+    (cdr entry)))
+
+(defun org-museum-pipeline--find-page (original path pages)
+  "Resolve exact staged PATHs without a filesystem scan of PAGES.
+The batch exporter only adds entries to its index.  Keep the original
+file identity check for aliases, relative names and misses."
+  (let ((entry (gethash pages org-museum-pipeline--page-paths)))
+    (unless (eql (car-safe entry) (hash-table-count pages))
+      (let ((paths (make-hash-table :test 'equal)))
+        (maphash (lambda (_ page)
+                   (puthash (org-museum-page-path page) page paths))
+                 pages)
+        (setq entry (cons (hash-table-count pages) paths))
+        (puthash pages entry org-museum-pipeline--page-paths)))
+    (or (and (file-name-absolute-p path) (gethash path (cdr entry)))
+        (funcall original path pages))))
+
+(defun org-museum-pipeline--skip-attachment (original path pages)
+  "Skip page lookup for files copied to the separate staging asset tree.
+The validated, disposable note-assets directory contains no indexed pages."
+  (unless (and (file-name-absolute-p path)
+               (string-prefix-p (expand-file-name "note-assets/" org-museum-root-dir)
+                                (expand-file-name path)))
+    (funcall original path pages)))
 
 (defun org-museum-pipeline--merge-index (&rest _)
   "Add preserved published pages to the source index."
@@ -24,8 +58,10 @@
 
 (defun org-museum-pipeline--filename (original file)
   "Resolve preserved FILE to its original HTML location."
-  (or (gethash (expand-file-name file) org-museum-pipeline--paths)
-      (funcall original file)))
+  (let ((key (expand-file-name file)))
+    (or (gethash key org-museum-pipeline--paths)
+        (gethash key org-museum-pipeline--outputs)
+        (puthash key (funcall original file) org-museum-pipeline--outputs))))
 
 (defun org-museum-pipeline--export-page (original file &rest args)
   "Keep preserved legacy HTML byte-for-byte."
@@ -54,14 +90,29 @@ Code blocks are not evaluated.  Only this process receives the adapters."
     (puthash (expand-file-name (alist-get 'sourcePath record))
              (expand-file-name (alist-get 'href record) output)
              org-museum-pipeline--paths))
+  (setq org-museum-pipeline--page-paths (make-hash-table :test 'eq)
+        org-museum-pipeline--outputs (make-hash-table :test 'equal)
+        org-museum-pipeline--aliases (make-hash-table :test 'eq))
+  (advice-add 'org-museum--build-page-id-aliases :around #'org-museum-pipeline--alias-index)
+  (advice-add 'org-museum--find-page-by-path :around #'org-museum-pipeline--find-page)
+  (dolist (lookup '(org-museum--find-page-by-path org-museum--find-page-by-expanded-path))
+    (advice-add lookup :around #'org-museum-pipeline--skip-attachment))
   (advice-add 'org-museum-index-build :after #'org-museum-pipeline--merge-index)
   (advice-add 'org-museum--export-filename :around #'org-museum-pipeline--filename)
   (advice-add 'org-museum-export-page :around #'org-museum-pipeline--export-page)
   (unwind-protect
-      (let ((org-export-use-babel nil)
+      (let ((gc-cons-threshold (max gc-cons-threshold (* 96 1024 1024)))
+            (org-export-use-babel nil)
             (org-confirm-babel-evaluate t)
             (org-export-allow-bind-keywords nil))
         (org-museum--export-all-current))
+    (dolist (lookup '(org-museum--find-page-by-path org-museum--find-page-by-expanded-path))
+      (advice-remove lookup #'org-museum-pipeline--skip-attachment))
+    (advice-remove 'org-museum--find-page-by-path #'org-museum-pipeline--find-page)
+    (advice-remove 'org-museum--build-page-id-aliases #'org-museum-pipeline--alias-index)
+    (setq org-museum-pipeline--page-paths nil
+          org-museum-pipeline--outputs nil
+          org-museum-pipeline--aliases nil)
     (advice-remove 'org-museum-index-build #'org-museum-pipeline--merge-index)
     (advice-remove 'org-museum--export-filename #'org-museum-pipeline--filename)
     (advice-remove 'org-museum-export-page #'org-museum-pipeline--export-page)))

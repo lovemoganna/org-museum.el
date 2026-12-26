@@ -1,0 +1,46 @@
+;;; org-museum-pipeline-path-test.el --- staged page lookup -*- lexical-binding: t; -*-
+(require 'ert)
+(require 'org-museum-pipeline)
+
+(ert-deftest museum-pipeline-exact-page-and-legacy-growth ()
+  (let* ((pages (make-hash-table :test 'equal))
+         (org-museum-pipeline--page-paths (make-hash-table :test 'eq))
+         (fallback (lambda (&rest _) 'miss)))
+    (dolist (id '("notes/a.org" "_legacy/0.org"))
+      (let* ((path (expand-file-name id))
+             (page (make-org-museum-page :id id :path path)))
+        (puthash id page pages)
+        (should (eq page (org-museum-pipeline--find-page fallback path pages)))))
+    (should (eq 'miss (org-museum-pipeline--find-page fallback "other.org" pages)))))
+
+(ert-deftest museum-pipeline-only-skips-staged-attachments ()
+  (let ((org-museum-root-dir default-directory)
+        (fallback (lambda (&rest _) 'lookup)))
+    (should-not (org-museum-pipeline--skip-attachment
+                 fallback (expand-file-name "note-assets/a.png") nil))
+    (dolist (name '("notes/a.org" "note-assets-copy/a.org" "_legacy/1.org"))
+      (should (eq 'lookup (org-museum-pipeline--skip-attachment
+                           fallback (expand-file-name name) nil))))))
+
+(ert-deftest museum-pipeline-immutable-aliases ()
+  (let* ((org-museum-pipeline--aliases (make-hash-table :test 'eq))
+         (pages (make-hash-table :test 'equal))
+         (calls 0)
+         (scan (lambda (table) (cl-incf calls) (hash-table-count table))))
+    (should (= 0 (org-museum-pipeline--alias-index scan pages)))
+    (should (= 0 (org-museum-pipeline--alias-index scan pages)))
+    (puthash "legacy" t pages)
+    (should (= 1 (org-museum-pipeline--alias-index scan pages)))
+    (should (= calls 2))))
+
+(ert-deftest museum-pipeline-output-cache-does-not-mark-source-as-legacy ()
+  (let* ((org-museum-pipeline--outputs (make-hash-table :test 'equal))
+         (org-museum-pipeline--paths (make-hash-table :test 'equal))
+         (file (expand-file-name "notes/a.org"))
+         (calls 0)
+         (resolve (lambda (_) (cl-incf calls) "a.html")))
+    (dotimes (_ 2) (should (equal "a.html" (org-museum-pipeline--filename resolve file))))
+    (should (= calls 1))
+    (should (eq 'exported (org-museum-pipeline--export-page (lambda (_) 'exported) file)))))
+
+(provide 'org-museum-pipeline-path-test)
