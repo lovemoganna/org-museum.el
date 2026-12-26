@@ -66,8 +66,127 @@ def within(root: Path, relative: str) -> Path:
         raise Invalid("path: symbolic links and outside paths are unsupported")
     return path
 
+LABS = {
+    "rank": ("SQL-WIN-009", ("ASC", "DESC"), {"scores": "in"}),
+    "join": ("SQL-JOIN-002", ("LEFT", "INNER"), {"orders": "ikn", "tags": "ik"}),
+    "mean": ("M03", ("GT",), {"accounts": "icn"}),
+}
+
+
+def lab_require(ok):
+    if not ok:
+        raise Invalid("org: invalid lab schema, placement or expected result")
+
+
+def unique_fields(pairs):
+    obj = dict(pairs)
+    lab_require(len(obj) == len(pairs))
+    return obj
+
+
+def lab_expected(kind, data, rule):
+    # Independent publication check. No SQL or expressions from the source.
+    rows = []
+    if kind == "rank":
+        sign = 1 if rule == "ASC" else -1
+        scores = sorted(data["scores"], key=lambda r: (sign * r[1], r[0]))
+        for index, (key, score) in enumerate(scores):
+            ahead = [v for _, v in scores if sign * v < sign * score]
+            rows.append([key, score, index + 1, len(ahead) + 1, len(set(ahead)) + 1])
+    elif kind == "join":
+        for key, k, amount in sorted(data["orders"]):
+            tags = [t for t, v in sorted(data["tags"]) if k is not None and v == k]
+            for tag in tags or ([None] if rule == "LEFT" else []):
+                rows.append([key, amount, tag])
+    else:
+        for key, currency, balance in sorted(data["accounts"]):
+            group = [v for _, c, v in data["accounts"] if c == currency]
+            avg = sum(group) / len(group)
+            rows.append([key, currency, balance, avg, int(balance > avg)])
+    return rows
+
+
+def parse_lab(value):
+    lab_require(len(value) <= 16384)
+    try:
+        lab = json.loads(value, object_pairs_hook=unique_fields)
+    except (ValueError, RecursionError) as error:
+        raise Invalid("org: malformed lab JSON") from error
+    lab_require(type(lab) is dict and lab.keys() == {"v", "kind", "unit", "cases"})
+    kind = lab["kind"]
+    lab_require(type(lab["v"]) is int and lab["v"] == 1 and type(kind) is str and kind in LABS)
+    unit, rules, tables = LABS[kind]
+    lab_require(lab["unit"] == unit and type(lab["cases"]) is list and 1 <= len(lab["cases"]) <= 8)
+    names = set()
+    for case in lab["cases"]:
+        lab_require(type(case) is dict and case.keys() == {"name", "data", "rule", "expected"})
+        name, data = case["name"], case["data"]
+        lab_require(type(name) is str and re.fullmatch(r"[\w -]{1,32}", name) and name not in names)
+        names.add(name)
+        lab_require(case["rule"] in rules and type(data) is dict and data.keys() == tables.keys())
+        for table, schema in tables.items():
+            records = data[table]
+            lab_require(type(records) is list and 1 <= len(records) <= 12)
+            ids = set()
+            for row in records:
+                lab_require(type(row) is list and len(row) == len(schema))
+                for field, item in zip(schema, row):
+                    if field == "i":
+                        lab_require(type(item) is str and re.fullmatch("[A-Z]", item) and item not in ids)
+                        ids.add(item)
+                    elif field == "c":
+                        lab_require(item in ("USDC", "USDT"))
+                    elif field == "k":
+                        lab_require(item is None or (type(item) is int and 1 <= item <= 999999))
+                    else:
+                        lab_require(type(item) is int and 0 <= item <= 999999)
+        expected = case["expected"]
+        lab_require(expected == lab_expected(kind, data, case["rule"]))
+        lab_require(all(type(cell) is not bool for row in expected for cell in row))
+    return lab
+
+
+def inject_labs(root, engine, candidate, records):
+    installed = False
+    for record in records:
+        if record["status"] != "published":
+            continue
+        labs = metadata((root / record["path"]).read_text(encoding="utf-8-sig")).get("_labs", [])
+        if not labs:
+            continue
+        if not installed:
+            assets = candidate / "resources/labs"
+            assets.mkdir(parents=True, exist_ok=True)
+            for name in ("labs.css", "ui.js", "runtime.js", "sql.js", "worker.js", "sql-wasm-inline.js", "sql.js.LICENSE"):
+                shutil.copyfile(engine / "resources/labs" / name, assets / name)
+            installed = True
+        page = candidate / record["href"]
+        doc = page.read_text(encoding="utf-8")
+        prefix = Path(os.path.relpath(assets, page.parent)).as_posix()
+        head = (f'<link rel="stylesheet" href="{prefix}/labs.css">\n'
+                f'<script type="module" src="{prefix}/ui.js"></script>\n')
+        lab_require('<body class="' in doc and '</head>' in doc)
+        doc = doc.replace('<body class="', '<body class="museum-labs-page ', 1)
+        doc = doc.replace('</head>', head + '</head>', 1)
+        for lab in labs:
+            anchor = lab["unit"].lower()
+            # Insert after the last paragraph of this exported leaf outline.
+            headings = list(re.finditer(fr'<h[23] id="{anchor}">', doc))
+            lab_require(len(headings) == 1 and f'id="lab-{anchor}"' not in doc)
+            start = headings[0].end()
+            end = re.search(r'</p>\s*</div>\s*</div>', doc[start:])
+            lab_require(end and not re.search(r'<h[1-6]\b', doc[start:start + end.start()]))
+            pos = start + end.start() + len('</p>')
+            payload = html.escape(json.dumps(lab, ensure_ascii=False, allow_nan=False), quote=True)
+            block = (f'\n<section id="lab-{anchor}" data-museum-lab="{payload}">'
+                     '<p>上文给出了样本和推演结果。启用脚本可修改输入并运行 SQL。</p></section>')
+            doc = doc[:pos] + block + doc[pos:]
+        page.write_text(doc, encoding="utf-8")
+
+
 def metadata(text: str):
     headers = {}
+    anchor = drawer = None
     blocks = []
     for line in text.splitlines():
         begin = re.match(r"\s*#\+begin_(\w+)\b", line, re.I)
@@ -90,6 +209,19 @@ def metadata(text: str):
         # Org pipe tables have one physical line per row. Permit only the
         # attribute-free break snippet that ox-html already renders natively;
         # remove it for validation, never rewrite the stored note or code.
+        if re.match(r"^\*+[ \t]", line):
+            anchor, drawer = None, "heading"
+        elif drawer == "heading":
+            drawer = "properties" if line.strip().upper() == ":PROPERTIES:" else None
+        elif drawer == "properties":
+            if line.strip().upper() == ":END:":
+                drawer = None
+            else:
+                custom = re.fullmatch(r"\s*:CUSTOM_ID:\s*(\S+)\s*", line, re.I)
+                if custom:
+                    anchor = custom[1]
+                elif not re.match(r"\s*:[\w-]+:", line):
+                    anchor = drawer = None
         active_line = line
         if re.fullmatch(r"[ \t]*\|.*\|[ \t]*", line):
             active_line = re.sub(r"@@html:<br(?: ?/)?>@@", "", line)
@@ -102,6 +234,12 @@ def metadata(text: str):
                 raise Invalid(f"org: active export directive {key} is unsupported")
             if key in headers and key in {"TITLE", "WIKI_ID", "CATEGORY", "DATE", "FILETAGS", "SOURCE", "INGEST_ID"}:
                 raise Invalid(f"org: duplicate {key}")
+            if key == "MUSEUM_LAB":
+                lab = parse_lab(value)
+                labs = headers.setdefault("_labs", [])
+                lab_require(drawer is None and anchor == lab["unit"].lower() and all(l["unit"] != lab["unit"] for l in labs))
+                labs.append(lab)
+                continue
             headers[key] = value
     if blocks:
         raise Invalid("org: unterminated block")
@@ -328,6 +466,7 @@ def build(root: Path, engine: Path, output: Path, emacs: str):
                 merged.update({item["id"]: item for item in current["assets"]})
                 current["assets"] = list(merged.values())
                 (candidate / "assets.json").write_text(json.dumps(current, ensure_ascii=False), encoding="utf-8")
+        inject_labs(source, engine, candidate, records)
         check_site(candidate, records)
         sha = git(root, "rev-parse", "HEAD")
         repository = json.loads((root / "museum.json").read_text(encoding="utf-8")).get("repository", "lovemoganna/org-notes")
