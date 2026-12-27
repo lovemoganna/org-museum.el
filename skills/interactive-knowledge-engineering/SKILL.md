@@ -1,6 +1,6 @@
 ---
 name: interactive-knowledge-engineering
-description: 为 Org Museum 现有 SQL-WIN-009、SQL-JOIN-002 和 M03 知识单元设计或审查可操作的 V1 实验。用于从正文提取可验证命题、生成受限声明、构造反例并验收真实发布页面。
+description: 扫描 Org Museum 全库并筛选教学候选，设计 V2 变量、关系、过程、决策实验或复核既有 V1 SQL 实验。用于从正文提取可验证命题、生成受限声明、构造反例并验收真实发布页面。
 ---
 
 # Interactive Knowledge Engineering
@@ -9,9 +9,32 @@ description: 为 Org Museum 现有 SQL-WIN-009、SQL-JOIN-002 和 M03 知识单�
 
 ## 是否值得交互
 
-写出一句可证伪的预测、一项可以单独改变的输入、读者能观察的输出和一条错误直觉。若静态例子足以回答，或实验不能使错误直觉暴露，保留正文。禁止为了动效添加控件。未注册知识单元只反馈差距，不擅自复用错误 ID。
+写出一句可证伪的预测、一项可以单独改变的输入、读者能观察的输出和一条错误直觉。若静态例子足以回答，或实验不能使错误直觉暴露，保留正文。禁止为了动效添加控件。V1 仅用注册 ID。V2 复用已有叶子标题的 CUSTOM_ID，区分大小写，首字符英文字母，其余限英文字母、数字与连字符，共不超过 64 字符。
 
-## 建模
+## 从任意文章筛选并起草 V2
+
+在引擎根执行，工具只向标准输出写结果，默认不改文章。安装目录运行时将脚本路径替换为实际位置，用 --engine 指定可信引擎根。先对照源文件复查候选，关键词只用于排序，评分不代表学习增益。法规与现实案例需要另核来源和适用范围。
+
+```sh
+python -X utf8 skills/interactive-knowledge-engineering/lessons.py scan ../org-notes
+python -X utf8 skills/interactive-knowledge-engineering/lessons.py scan ../org-notes --json
+python -X utf8 skills/interactive-knowledge-engineering/lessons.py draft lesson.json
+```
+
+对照原章抽取对象、变量、约束和待预测的结果，将下列结构保存为 UTF-8 JSON。只接受有证据支撑的对照操作。所有标签和问题限 100 个可打印字符，禁用尖括号。
+
+```json
+{"v":2,"unit":"sql-agg-008","kind":"variable","question":"加权平均值能达到 17 吗？","data":{"terms":[["甲",10,1],["乙",20,3]],"threshold":17}}
+```
+
+- variable 用 2 至 8 项，依次为标签、整数值 0 至 100、整数权重 1 至 100。阈值 0 至 100。检查加权总和、权重和、均值是否达到阈值。
+- relation 用 nodes 如 [["A","账户","本币"],["X","交易","十元"],["Y","交易","五元"]]，edges 如 [["A","发生","X"],["A","发生","Y"]]，unique 是布尔值。2 至 12 个节点，1 至 16 条有向边。只演示出边数约束。
+- process 用 steps 如 [["读取",true],["检查",false],["发布",true]]，2 至 12 步，在首个失败条件前暂停。
+- decision 用 facts 事实列表、options 选项列表、answer 从 0 开始的答案下标、evidence 证据解释、condition 适用条件。必须在顶层另给 counter 对象，包含变化的 facts、answer、evidence 和 condition，保持选项不变。重写问题以兼容两种情境，不得只改答案。机器只能检查结构与答案索引，正确性须独立复核。
+
+draft 输出两条经过发布器验证的替代声明。第一条为基准，第二条为反例，绝不能同时粘贴到同一节。若没有形成对照，重新构造数据或保留静态解释。手算两组结果并在浏览器复现差异后，只选一条作为独立行放在对应小节末段之前，空一行后以普通段落说明初始结果和反例。保留全部原文、身份、链接与锚点。若发布器未支持 V2，不得绕过验证。
+
+## V1 建模
 
 1. 指出每行代表什么、主键、可变字段、分组边界、空值与比较规则。用最少的虚构记录，禁止真实凭据、外部数据、主动 HTML、脚本、SQL 声明和远程资源。
 2. 选下面一行。独立手算 expected，逐行说明理由，再交独立 SQL 查询核对。不能从被测函数拷贝预期值。

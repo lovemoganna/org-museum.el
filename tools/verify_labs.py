@@ -23,22 +23,25 @@ def verify(root, read):
         href = record["href"]
         page = read(href).decode("utf8")
         prefix = posixpath.relpath("resources/labs", posixpath.dirname(href))
-        if (f'src="{prefix}/ui.js"' not in page or f'href="{prefix}/labs.css"' not in page
+        versions = {lab["v"] for lab in labs}
+        if ((1 in versions and f'src="{prefix}/ui.js"' not in page)
+                or (2 in versions and (f'src="{prefix}/mount.js"' not in page or f'href="{prefix}/general.css"' not in page))
+                or f'href="{prefix}/labs.css"' not in page
                 or 'class="museum-labs-page ' not in page):
             raise ValueError(f"Missing lab resources on {href}")
         blocks = re.findall(r'<section id="lab-([^"]+)" data-museum-lab="([^"]+)">', page)
-        expected = [(lab["unit"].lower(), lab) for lab in labs]
+        expected = [(pipeline.lab_anchor(lab), lab) for lab in labs]
         if [(key, json.loads(html.unescape(data))) for key, data in blocks] != expected:
             raise ValueError(f"Lab data mismatch on {href}")
         for lab in labs:
-            units.add(lab["unit"])
-    if units != {definition[0] for definition in pipeline.LABS.values()}:
-        raise ValueError("V1 lesson missing")
-    for name in ("ui.js", "runtime.js", "labs.css", "sql.js", "worker.js", "sql-wasm-inline.js"):
+            units.add(lab["kind"])
+    if units != set(pipeline.LABS) | {"variable","relation","decision","process"}:
+        raise ValueError("Required lesson missing")
+    for name in ("ui.js", "runtime.js", "labs.css", "sql.js", "worker.js", "sql-wasm-inline.js", "mount.js", "general.js", "general.css"):
         rel = "resources/labs/" + name
         if read(rel) != (Path(__file__).resolve().parents[1] / rel).read_bytes():
             raise ValueError(f"Version mismatch for {name}")
-    print("Verified lesson declarations, entry points and six runtime assets:", sorted(units))
+    print("Verified lesson declarations, entry points and nine runtime assets:", sorted(units))
 
 
 if __name__ == "__main__":

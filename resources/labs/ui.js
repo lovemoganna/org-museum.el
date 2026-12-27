@@ -101,6 +101,27 @@ function mount(root) {
   const feedback = div('feedback');
   feedback.setAttribute('role', 'status');
   const actual = div('actual');
+  const second = node('textarea');
+  second.spellcheck = false;
+  second.setAttribute('aria-label', '对照 SQL');
+  const alternate = div('actual');
+  const editors = div('pair', editor);
+  const resultsPair = div('pair', actual);
+  const compare = button('比较两种写法', () => {
+    if (second.isConnected) {
+      second.remove();
+      alternate.remove();
+      compare.textContent = '比较两种写法';
+    } else {
+      second.value = model?.sql || editor.value;
+      editors.append(second);
+      resultsPair.append(alternate);
+      compare.textContent = '关闭对照';
+      second.focus();
+    }
+    stale();
+  });
+  second.oninput = () => stale();
   let data, rule, model, revision = 0, custom = false, focus = 1;
   const scene = select('场景', cases.map((c,j) => [j,c.name]), 0, load);
   const modified = new Option('自定义', '-1');
@@ -110,6 +131,7 @@ function mount(root) {
   function stale() {
     ++revision;
     actual.replaceChildren();
+    alternate.replaceChildren();
     feedback.textContent = custom ? '保留了手写查询，请重新执行核对当前数据。' : '';
     run.disabled = !model;
   }
@@ -121,9 +143,15 @@ function mount(root) {
     const active = ++revision;
     run.disabled = true;
     actual.replaceChildren();
+    alternate.replaceChildren();
     feedback.textContent = 'SQLite 正在执行…';
     try {
-      const {columns, rows} = await execute(editor.value, structuredClone(data));
+      const queries = second.isConnected ? [editor.value, second.value] : [editor.value];
+      const [first, other] = await Promise.all(queries.map((sql,i) =>
+        execute(sql, structuredClone(data)).catch(error => {
+          throw new Error((queries.length > 1 ? (i ? 'B · ' : 'A · ') : '') + error.message);
+        })));
+      const {columns, rows} = first;
       if (active !== revision) return;
       const same = rows.length === model.rows.length && rows.every((row, i) =>
         row.length === model.rows[i].length && row.every((value, j) => value === model.rows[i][j]));
@@ -131,7 +159,13 @@ function mount(root) {
       feedback.textContent = same && names ? '核对通过，列名、行序与值均符合预期。'
         : same ? '行值相同，列名与预期不同。'
         : '结果与预期不同。请对照上表检查列顺序、行序和计算规则。';
-      actual.append(table('SQLite 实际结果 · ' + rows.length + ' 行', columns, rows));
+      if (other) {
+        const equal = JSON.stringify(first) === JSON.stringify(other);
+        feedback.textContent = 'A · ' + feedback.textContent +
+          (equal ? ' A 与 B 的列名、行序和值相同。' : ' A 与 B 的结果不同，请逐行对照。');
+        alternate.append(table('B · SQLite 实际结果 · ' + other.rows.length + ' 行', other.columns, other.rows));
+      }
+      actual.append(table((other ? 'A · ' : '') + 'SQLite 实际结果 · ' + rows.length + ' 行', columns, rows));
     } catch (err) {
       if (active === revision) feedback.textContent = '执行失败 · ' + err.message;
     } finally {
@@ -140,7 +174,7 @@ function mount(root) {
   }, 'primary');
   const panel = node('details', 'sql', node('summary', '', '编辑 SQL，用 SQLite 验证'),
     div('hint', '本机隔离执行 · 仅限示例词表内的单条 SELECT · 虚构数据'), div('schema', schema),
-    editor, div('actions', run, restore), feedback, actual);
+    editors, div('actions', run, restore, compare), feedback, resultsPair);
 
   function refresh() {
     const invalid = sources.querySelector('input:invalid');
@@ -204,7 +238,7 @@ function mount(root) {
   }
   load(0);
   const heading = div('heading', div('unit', '实验 ' + letter + '　' + unit),
-    button('重置', () => { custom = false; load(0); }));
+    button('重置', () => { custom = false; if (second.isConnected) compare.click(); load(0); }));
   const block = div('body', heading, div('question', question), controls,
     div('grid', sources, prediction), note, panel);
   root.setAttribute('aria-label', question);

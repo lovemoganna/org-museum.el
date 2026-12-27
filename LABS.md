@@ -1,6 +1,33 @@
-# Org Museum 正文实验 V1
+# Org Museum 正文阅读与实验 V2
 
-隔离原型。引擎基线 cd3914a，笔记基线 1e60d4a，笔记实验提交 1f9d9ed。两库均用本地分支 codex/interactive-v1。生产 Actions 仍锁定原引擎，不要推送本地分支触发发布。原型仅针对 SQL Chunk、局部本体索引和一篇无声明的对照笔记。
+站点默认阅读栏宽为 980 CSS 像素。已有手动偏好继续生效，窄屏按可用宽度重排。旧文章只迁移阅读设置、样式版本和侧栏中的隐私占位链接。原始正文保持不变。
+
+## 实验协议
+
+V1 继续支持三个 SQL 单元。打开 SQL 后选择「比较两种写法」，左侧 A 可保留自定义查询，右侧 B 初始载入当前规则。两条查询使用同一批虚构数据，在独立 SQLite Worker 中执行。对比列名、行顺序与值，结果只代表当前样本。
+
+V2 在原有叶子章节下声明 variable、relation、process 或 decision。每个实验使用本节 CUSTOM_ID。标题属性抽屉紧跟标题，声明后以独立静态段落结束本节。决策题避免提前给出结论，禁用脚本时可展开参考判断。发布器重新验算可计算结果，决策参考答案的业务依据仍需作者审核。详见 [技能及字段](skills/interactive-knowledge-engineering/SKILL.md)。
+
+## 复验
+
+从引擎根目录运行。笔记目录按实际位置调整。预览输出应使用新目录。浏览器测试依赖 Python Playwright 和 Chromium，持续集成使用运行器自带的 Chrome。
+
+```powershell
+python tools/museum_pipeline.py validate --root ../org-notes
+python -m unittest discover -s test -p "test*labs.py"
+node test/labs_worker.cjs
+python test/labs_verify.py ../org-notes
+python skills/interactive-knowledge-engineering/lessons.py scan ../org-notes
+python tools/labs_preview.py ../org-notes ../lab-preview-v2 --emacs C:/v/Emacs/bin/emacs-31.1.exe
+python tools/verify_labs.py ../org-notes --site ../lab-preview-v2
+python -m http.server 19835 --bind 127.0.0.1 --directory ../lab-preview-v2
+```
+
+另一个终端执行 `python test/lesson_browser.py http://127.0.0.1:19835/`。线上发布前后按 Org 核验七类声明和九个运行资源。发布源只认 museum.json 和工作流中锁定的同一引擎提交。回滚时在笔记库以单个提交撤销本轮工作流、版本锁定和新增声明，再运行原有发布核验。不重写任何仓库历史。
+
+## V1 历史设计与验证记录
+
+下文仅记录初版设计与原型阶段命令。初版超时已在 158320b 解决，135 篇测试通过，V1 已发布。现在请使用上方 V2 命令。
 
 ## 教学设计
 
@@ -19,40 +46,3 @@
 - 审查 DuckDB Editor Pro 的 [服务实现](https://github.com/lovemoganna/DuckDB_Editor_Pro/blob/HEAD/services/duckdbService.ts) 后保留原站编辑器入口。该服务依赖工作区、文件导入和 DuckDB 内核。正文只需内存表，选用 [sql.js](https://sql.js.org/) 1.17.0 内嵌 WebAssembly。浏览器执行 SQLite，DuckDB 只参与离线验算。不可把 SQLite 结果当作 DuckDB 方言兼容证明。
 - 每次运行临时创建 Worker，在本地加载 sql-wasm-inline.js，绑定虚构行，开启 query_only，只接受受限词表内一条 SELECT，最多 3000 字符、16 列、150 行、5 秒。无远程表、文件、扩展或凭据接口。非有限数报错。运行时要求现代浏览器、Worker 和 WebAssembly。限制不等于通用不可信 SQL 沙箱，未做内存耗尽或浏览器漏洞审计。仅限本实验使用。
 - 第三方资源来自 npm 包 sql.js@1.17.0 的 dist/sql-wasm-inline.js 和 LICENSE，保留为 sql.js.LICENSE。JS 的 SHA256 为 b2e4d04078fbf750e1d8d4b5b1a6e8e704aa770b88ff2a9a424838ba4ae95259。主线程不预载数据库。
-
-## 复现
-
-在引擎根目录执行，假设同级 lab-notes 已检出实验提交且保留基线历史。使用 Python 3、Node 22.7+、Python duckdb、Git 和 Emacs。每次 build 使用新的输出目录。预览脚本在笔记库临时目录按原相对路径复制三个文件，沿用所在仓库 HEAD。预览不会部署，未推送的本地提交没有远程 raw 源文件。
-
-```powershell
-python tools/museum_pipeline.py validate --root ../lab-notes
-python test/labs_verify.py ../lab-notes
-node test/labs_worker.cjs
-python tools/labs_preview.py ../lab-notes ../base-review --baseline --emacs C:/v/Emacs/bin/emacs-31.1.exe
-python tools/labs_preview.py ../lab-notes ../site-review --emacs C:/v/Emacs/bin/emacs-31.1.exe
-python test/labs_pages.py ../base-review ../site-review
-python -m http.server 19831 --bind 127.0.0.1 --directory ../site-review
-```
-
-已有预览目录是 ../lab-preview。若本地服务仍在运行可直接访问。禁止把带旧站快照的三篇预览当成完整网站发布。无脚本验证可在浏览器禁用 JavaScript 后刷新。交付时本地服务也支持在 HTML 地址末尾、片段前加入 ?noscript 返回禁止脚本的 CSP，标准 http.server 不提供此选项。
-
-运行既有测试时，旧站测试要求实际旧站检出目录。下例 Git 历史中的 38dc9a6 是加入 notes 前的快照。
-
-```powershell
-git clone --shared --no-checkout ../lab-notes ../legacy-review
-git -C ../legacy-review checkout --detach 38dc9a6
-$env:MUSEUM_TEST_LEGACY = (Resolve-Path ../legacy-review).Path
-$env:MUSEUM_TEST_EMACS = 'C:/v/Emacs/bin/emacs-31.1.exe'
-python -m unittest discover -s test -p 'test*.py'
-```
-
-## 实测记录与限制
-
-- 134 份 Org 源通过 validate。Emacs 31.1 真实导出三篇和保留旧站页面。三篇原有 310 个标题锚点、476 个链接、1230 个 HTML ID、216 个源码块、标题、地址、WIKI ID 和 ingest ID 均保留。新增 3 个实验 ID，旧站 31 份 HTML 字节一致。普通页未引入实验资源，实际全局搜索 SQL 找到两篇。
-- 50 项 unittest 在旧站快照上全部通过。另一次以当前笔记全集作为旧站测试输入并附加测试笔记，Emacs 超过 600 秒，未完成全量导出。两者覆盖范围不同。没有放宽超时，尚未定位耗时原因。
-- 独立核验 265 组，包含声明 9、固定边界 16、随机 240，种子 20261225。排名 105、连接 105、均值 55。Node v24.7.0、DuckDB 1.4.0、系统 SQLite 3.45.3、随包 SQLite 3.54.1。Worker 有效 2 项、负例 9 项。独立复核发现 Infinity 与 NULL 混淆以及跨标题挂载，已分别改为有限数检查和逐格比较、限制属性抽屉并复测。
-- 浏览器在真实导出页面逐项运行九个案例，全部显示核对通过。1280 视口正文实测 980，320 视口组件和实际结果容器宽度及滚动宽度都是 263。深浅主题、手改查询、错误反馈、窄屏字段展开、CSP 禁脚本静态正文已观察。未覆盖实体设备、所有浏览器、完整站点图谱和生产 Actions。未实现独立通用关系图、流程模拟和决策训练，V1 仅注册三种指定实验。作者技能是仓库内交付件，未全局安装。
-
-## 回滚
-
-原仓库主线、线上内容和 Actions 配置未改。停止本地预览即可退出。要重建原样可分别从引擎 cd3914a 和笔记 1e60d4a 建新工作树。若以后获准集成，先撤销两篇笔记的实验提交，再还原引擎锁定版本，按原 Actions 构建并核对线上 release 和锚点。不要覆写原工作目录或强推。

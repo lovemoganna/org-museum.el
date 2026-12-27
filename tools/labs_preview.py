@@ -1,4 +1,4 @@
-"""Build a three-note preview through the unmodified build entry point."""
+"""Build a four-note preview through the unmodified build entry point."""
 import argparse
 import shutil
 import tempfile
@@ -18,8 +18,10 @@ with tempfile.TemporaryDirectory(dir=root) as scratch:
         shutil.copytree(root / name, subset / name)
     for name in ("ai-center.html", "ai-public.json", "assets.json", "museum.json"):
         shutil.copy2(root / name, subset / name)
-    for prefix in ("8d31c2a7", "9c6e12b4", "689b15e0"):
+    for prefix in ("8d31c2a7", "9c6e12b4", "689b15e0", "a35c610d"):
         source, = (root / "notes").rglob(prefix + "*.org")
+        if (root / "note-assets" / source.stem).is_dir():
+            shutil.copytree(root / "note-assets" / source.stem, subset / "note-assets" / source.stem)
         dest = subset / source.relative_to(root)
         dest.parent.mkdir(parents=True, exist_ok=True)
         if args.baseline:

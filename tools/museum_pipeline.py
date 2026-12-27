@@ -106,12 +106,86 @@ def lab_expected(kind, data, rule):
     return rows
 
 
+def validate_general(lab):
+    lab_require(lab.keys() == {"v", "kind", "unit", "question", "data", "expected"})
+    kind, data = lab["kind"], lab["data"]
+    lab_require(type(data) is dict and type(lab["unit"]) is str
+                and re.fullmatch("[A-Za-z][A-Za-z0-9-]{0,63}", lab["unit"]))
+
+    def label(value):
+        lab_require(type(value) is str and value.strip() and value == " ".join(value.split()) and len(value) <= 100
+                    and value.isprintable() and not re.search(r"[<>]", value))
+        return value
+
+    def items(key, low, high, size=None):
+        rows = data.get(key)
+        lab_require(type(rows) is list and low <= len(rows) <= high)
+        if size:
+            lab_require(all(type(row) is list and len(row) == size for row in rows))
+        return rows
+
+    def quantity(value, low=0):
+        lab_require(type(value) is int and low <= value <= 100)
+        return value
+
+    label(lab["question"])
+    if kind == "variable":
+        lab_require(data.keys() == {"terms", "threshold"})
+        terms = items("terms", 2, 8, 3)
+        lab_require(len({label(row[0]) for row in terms}) == len(terms))
+        total = sum(quantity(v) * quantity(w, 1) for _, v, w in terms)
+        weight = sum(row[2] for row in terms)
+        expected = [total, weight, total >= weight * quantity(data["threshold"])]
+    elif kind == "relation":
+        lab_require(data.keys() == {"nodes", "edges", "unique"} and type(data["unique"]) is bool)
+        counts = Counter()
+        for key, name, detail in items("nodes", 2, 12, 3):
+            lab_require(re.fullmatch("[A-Z]", label(key)) and key not in counts)
+            label(name)
+            label(detail)
+            counts[key] = 0
+        for src, action, dst in items("edges", 1, 16, 3):
+            lab_require(label(src) in counts and label(dst) in counts)
+            label(action)
+            counts[src] += 1
+        expected = [sum(n > 0 for n in counts.values()),
+                    sum(n > 1 for n in counts.values()) if data["unique"] else 0]
+    elif kind == "process":
+        lab_require(data.keys() == {"steps"})
+        steps = items("steps", 2, 12, 2)
+        for name, ok in steps:
+            label(name)
+            lab_require(type(ok) is bool)
+        done = next((i for i, (_, ok) in enumerate(steps) if not ok), len(steps))
+        expected = [done, done == len(steps)]
+    elif kind == "decision":
+        lab_require(data.keys() == {"facts", "options", "answer", "evidence", "condition"})
+        for fact in items("facts", 1, 8):
+            label(fact)
+        options = items("options", 2, 6)
+        lab_require(len({label(x) for x in options}) == len(options))
+        label(data["evidence"])
+        label(data["condition"])
+        lab_require(quantity(data["answer"]) < len(options))
+        expected = options[data["answer"]]
+    else:
+        raise Invalid("org: unsupported lab kind")
+    lab_require(json.dumps(expected) == json.dumps(lab["expected"]))
+    return lab
+
+
+def lab_anchor(lab):
+    return lab["unit"].lower() if lab["v"] == 1 else lab["unit"]
+
+
 def parse_lab(value):
     lab_require(len(value) <= 16384)
     try:
         lab = json.loads(value, object_pairs_hook=unique_fields)
     except (ValueError, RecursionError) as error:
         raise Invalid("org: malformed lab JSON") from error
+    if type(lab) is dict and type(lab.get("v")) is int and lab["v"] == 2:
+        return validate_general(lab)
     lab_require(type(lab) is dict and lab.keys() == {"v", "kind", "unit", "cases"})
     kind = lab["kind"]
     lab_require(type(lab["v"]) is int and lab["v"] == 1 and type(kind) is str and kind in LABS)
@@ -147,39 +221,50 @@ def parse_lab(value):
 
 
 def inject_labs(root, engine, candidate, records):
-    installed = False
+    installed = set()
     for record in records:
         if record["status"] != "published":
             continue
         labs = metadata((root / record["path"]).read_text(encoding="utf-8-sig")).get("_labs", [])
         if not labs:
             continue
-        if not installed:
+        versions = {lab["v"] for lab in labs}
+        for version in versions - installed:
             assets = candidate / "resources/labs"
             assets.mkdir(parents=True, exist_ok=True)
-            for name in ("labs.css", "ui.js", "runtime.js", "sql.js", "worker.js", "sql-wasm-inline.js", "sql.js.LICENSE"):
+            files = (("ui.js", "runtime.js", "sql.js", "worker.js", "sql-wasm-inline.js", "sql.js.LICENSE")
+                     if version == 1 else ("general.js", "general.css", "mount.js"))
+            for name in ("labs.css", *files):
                 shutil.copyfile(engine / "resources/labs" / name, assets / name)
-            installed = True
+            installed.add(version)
         page = candidate / record["href"]
         doc = page.read_text(encoding="utf-8")
         prefix = Path(os.path.relpath(assets, page.parent)).as_posix()
-        head = (f'<link rel="stylesheet" href="{prefix}/labs.css">\n'
-                f'<script type="module" src="{prefix}/ui.js"></script>\n')
+        head = f'<link rel="stylesheet" href="{prefix}/labs.css">\n'
+        if 1 in versions:
+            head += f'<script type="module" src="{prefix}/ui.js"></script>\n'
+        if 2 in versions:
+            head += (f'<link rel="stylesheet" href="{prefix}/general.css">\n'
+                     f'<script type="module" src="{prefix}/mount.js"></script>\n')
         lab_require('<body class="' in doc and '</head>' in doc)
         doc = doc.replace('<body class="', '<body class="museum-labs-page ', 1)
         doc = doc.replace('</head>', head + '</head>', 1)
         for lab in labs:
-            anchor = lab["unit"].lower()
+            anchor = lab_anchor(lab)
             # Insert after the last paragraph of this exported leaf outline.
-            headings = list(re.finditer(fr'<h[23] id="{anchor}">', doc))
+            headings = list(re.finditer(fr'<h[2-6] id="{anchor}">', doc))
             lab_require(len(headings) == 1 and f'id="lab-{anchor}"' not in doc)
             start = headings[0].end()
             end = re.search(r'</p>\s*</div>\s*</div>', doc[start:])
             lab_require(end and not re.search(r'<h[1-6]\b', doc[start:start + end.start()]))
             pos = start + end.start() + len('</p>')
             payload = html.escape(json.dumps(lab, ensure_ascii=False, allow_nan=False), quote=True)
-            block = (f'\n<section id="lab-{anchor}" data-museum-lab="{payload}">'
-                     '<p>上文给出了样本和推演结果。启用脚本可修改输入并运行 SQL。</p></section>')
+            hint = '启用脚本可修改输入并运行 SQL。' if lab['v'] == 1 else '启用脚本可操作本节实验。'
+            if lab["kind"] == "decision":
+                hint = html.escape(lab["expected"] + "。" + lab["data"]["evidence"] + lab["data"]["condition"])
+                hint = "<details><summary>查看参考判断</summary>" + hint + "</details>"
+            block = (f' \n<section id="lab-{anchor}" data-museum-lab="{payload}">'
+                     f'{hint}</section>')
             doc = doc[:pos] + block + doc[pos:]
         page.write_text(doc, encoding="utf-8")
 
@@ -237,7 +322,7 @@ def metadata(text: str):
             if key == "MUSEUM_LAB":
                 lab = parse_lab(value)
                 labs = headers.setdefault("_labs", [])
-                lab_require(drawer is None and anchor == lab["unit"].lower() and all(l["unit"] != lab["unit"] for l in labs))
+                lab_require(drawer is None and anchor == lab_anchor(lab) and all(lab_anchor(l) != anchor for l in labs))
                 labs.append(lab)
                 continue
             headers[key] = value

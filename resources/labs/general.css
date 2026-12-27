@@ -1,0 +1,59 @@
+/* V2 components share typography, tokens and the container defined by labs.css. */
+#content .gl-area {
+  display: grid;
+  gap: .85rem;
+  margin: 1.2rem 0;
+}
+.gl-factor, .gl-entity, .gl-edge, .gl-step, .gl-pair {
+  display: grid;
+  align-items: center;
+  gap: .55rem 1rem;
+}
+.gl-factor, .gl-entity, .gl-edge, .gl-step {
+  padding-block: .65rem;
+  border-bottom: 1px solid var(--lab-line);
+}
+.gl-pair { grid-template-columns: minmax(4rem, 1fr) 5rem; }
+.gl-actions, .gl-toggle, .gl-weight, .gl-attr {
+  display: flex;
+  gap: .5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.gl-toggle, .gl-weight, .gl-attr, .gl-entity > span {
+  color: var(--lab-muted);
+  font-size: .92rem;
+}
+.gl-toggle { cursor: pointer; }
+.gl-step { padding-block: .25rem .8rem; }
+.gl-edge strong, #content .gl-body .gl-warning { color: var(--museum-accent); }
+.gl-edge strong { text-align: center; }
+.gl-weight strong { color: var(--museum-text); }
+#content .gl-body input[type=range], #content .gl-body input[type=checkbox] {
+  accent-color: var(--museum-accent);
+  cursor: pointer;
+  padding: 0;
+  border: none;
+  background: transparent;
+  max-width: 100%;
+}
+#content .gl-body input[type=checkbox] { width: 1.2rem; min-height: 1.5rem; }
+#content .gl-body .gl-weight input { width: 4.7rem; }
+#content .gl-body .gl-attr input { text-align: left; flex: 1; max-width: 100%; }
+#content .gl-body button { white-space: normal; overflow-wrap: anywhere; }
+#content .gl-body .gl-facts { margin: 0; padding-inline-start: 1.4em; }
+#content .gl-body .gl-facts li { margin: .3em 0; }
+#content .gl-body .lab-note > div { margin-block-start: .35em; }
+@container lab (min-width: 490px) {
+  .gl-entity { grid-template-columns: 1fr 1.4fr 8rem; }
+  .gl-edge { grid-template-columns: 1fr .85fr 1fr; }
+  .gl-edge .gl-actions { grid-column: 1 / -1; justify-content: end; }
+  .gl-step { grid-template-columns: 1fr 8rem 5rem; }
+}
+@container lab (min-width: 650px) {
+  .gl-factor { grid-template-columns: minmax(6rem, 1fr) minmax(11rem, 2fr) 15rem; }
+}
+@container lab (min-width: 820px) {
+  .gl-edge { grid-template-columns: 1fr .85fr 1fr 15rem; }
+  .gl-edge .gl-actions { grid-column: auto; }
+}

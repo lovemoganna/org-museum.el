@@ -67,6 +67,8 @@ def declarations(repo):
             if not match:
                 continue
             lab = json.loads(match[1])
+            if lab.get("v") == 2:
+                continue
             kind = lab["kind"]
             if (lab["v"] != 1 or kind in sources or UNITS.get(kind) != lab["unit"]
                     or not lab["cases"]):

@@ -17,16 +17,22 @@ def manifest(root):
 
 
 previous = manifest(args.baseline)
-assert len(previous) == 3 and previous == manifest(args.preview)
+assert len(previous) == 4 and previous == manifest(args.preview)
 for wiki_id, (href, _, _) in previous.items():
     before, after = [(path / href).read_text("utf8") for path in (args.baseline, args.preview)]
-    labs = {"8d31c2a7": 2, "9c6e12b4": 1}.get(wiki_id[:8], 0)
+    labs = {"8d31c2a7": 3, "9c6e12b4": 3, "a35c610d": 1}.get(wiki_id[:8], 0)
     assert after.count("data-museum-lab=") == labs
-    assert after.count("resources/labs/") == (2 if labs else 0)
+    assert after.count("resources/labs/") == (4 if labs == 3 else 3 if labs else 0)
     checks = {}
     for key, pattern in (("headings", r'<h\d id="([^"]+)'), ("links", r'<a [^>]*?href="([^"]+)'),
                          ("ids", r' id="([^"]+)'), ("source_blocks", r'<pre class="src [^"]+".*?</pre>')):
         a, b = [Counter(re.findall(pattern, doc, re.S)) for doc in (before, after)]
+        if key == "ids":
+            # ox-html regenerates these unlinked outline body IDs each export.
+            for doc, counter in ((before, a), (after, b)):
+                for name in list(counter):
+                    if re.fullmatch(r"text-org[0-9a-f]{7}", name) and doc.count(name) == 1:
+                        del counter[name]
         assert not (a - b), (wiki_id, key)
         assert sum((b - a).values()) == (labs if key == "ids" else 0)
         checks[key] = sum(a.values())
