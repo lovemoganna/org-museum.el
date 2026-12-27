@@ -194,7 +194,7 @@
   applyTheme(themeFromUrl || readStoredTheme(), Boolean(themeFromUrl));
 
   var READING_WIDTHS = ["980", "1024", "1180", "1320"];
-  var DEFAULT_READING_WIDTH = "1320";
+  var DEFAULT_READING_WIDTH = "980";
   function normalizeReadingWidth(value) {
     if (value === "wide") return "980";
     return READING_WIDTHS.indexOf(value) >= 0 ? value : DEFAULT_READING_WIDTH;
@@ -1025,7 +1025,7 @@
       var activeScene = "";
       if (sz === "lg" && w === "980" && f === "serif" && t === "warm" && l === "relaxed") {
         activeScene = "eyecare";
-      } else if (sz === "md" && w === "1320" && f === "sans" && t === "default" && l === "standard") {
+      } else if (sz === "md" && w === DEFAULT_READING_WIDTH && f === "sans" && t === "default" && l === "standard") {
         activeScene = "standard";
       } else if (sz === "sm" && w === "1180" && f === "sans" && t === "slate" && l === "compact") {
         activeScene = "dense";
@@ -1078,7 +1078,7 @@
           var scene = btn.dataset.presetScene;
           var cfg = {
             eyecare: { size: "lg", width: "980", font: "serif", tone: "warm", line: "relaxed" },
-            standard: { size: "md", width: "1320", font: "sans", tone: "default", line: "standard" },
+            standard: { size: "md", width: DEFAULT_READING_WIDTH, font: "sans", tone: "default", line: "standard" },
             dense: { size: "sm", width: "1180", font: "sans", tone: "slate", line: "compact" }
           }[scene];
           if (!cfg) return;
@@ -1864,7 +1864,9 @@
       var status=document.createElement('span');status.className='museum-table-copy-status';status.setAttribute('role','status');
       var button=document.createElement('button');button.type='button';button.className='museum-table-copy';button.textContent='复制表格';
       var caption=table.caption?.textContent.trim();button.setAttribute('aria-label','复制表格'+(caption?'：'+caption:''));
-      toolbar.append(status,button);scroll.before(tools);tools.append(toolbar,scroll);
+      var summary=document.createElement('span');summary.className='museum-table-summary';
+      summary.textContent=table.rows.length+' 行';
+      toolbar.append(summary,status,button);scroll.before(tools);tools.append(toolbar,scroll);
       button.addEventListener('click',async function(){
         if(!table.rows.length){status.textContent='表格为空，无可复制内容';return;}
         button.disabled=true;status.textContent='正在复制…';
@@ -2368,7 +2370,8 @@
     link.rel = 'noopener';
     link.textContent = '在 DuckDB 中学习 ↗  ·  ' + count + ' 段 SQL';
     link.style.cssText = 'display:inline-block;padding:.45em .9em;border:1px solid currentColor;border-radius:.5em;font-size:.9rem;margin:0 0 1.25rem';
-    heading.after(link);
+    var actions=article.querySelector('.museum-reading-actions');
+    if(actions)actions.appendChild(link);else heading.after(link);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', linkTutorial, {once:true});
   else linkTutorial();

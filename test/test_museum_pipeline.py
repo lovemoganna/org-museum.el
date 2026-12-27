@@ -29,6 +29,43 @@ class Validation(unittest.TestCase):
     def test_valid_and_stable_url(self):
         record = m.validate(self.root)[0]
         self.assertEqual(record["href"], "pages/collected/programming/sql/note-12345678.html")
+    def test_private_placeholders_are_not_catalogued(self):
+        (self.root / "resources").mkdir()
+        (self.root / "pages").mkdir()
+        records = [{"id": key, "href": "pages/" + key + ".html"}
+                   for key in ("hidden", "public")]
+        (self.root / "resources/org-museum-related-data.js").write_text(
+            "window.ORG_MUSEUM_RELATED_DATA=" + json.dumps({"pages": records}))
+        (self.root / "pages/hidden.html").write_text(
+            '<meta name="org-museum-privacy-placeholder" content="blocked">')
+        (self.root / "pages/public.html").write_text("<article>Visible</article>")
+        self.assertEqual([p["id"] for p in m.legacy_records(self.root)], ["public"])
+        self.assertTrue((self.root / "pages/hidden.html").exists())
+
+    def test_legacy_shell_retains_article_links_and_placeholder(self):
+        (self.root / "pages").mkdir()
+        note = self.root / "pages/example.html"
+        private = self.root / "pages/private.html"
+        private.write_text('<meta name="org-museum-privacy-placeholder" content="blocked">')
+        original = private.read_bytes()
+        article = '<article><a href="private.html">reference</a></article>'
+        note.write_text(
+            '<div id="content" class="museum-article-layout" style="--museum-article-max-width: 1320px">'
+            + article + '</div><aside id="org-museum-sidebar">\n'
+            '<li><a href="private.html">hidden</a></li>\n'
+            '<a class="sidebar-starter-pill" href="private.html">hidden</a>\n'
+            '<li><a href="example.html">visible</a></li>\n</aside>')
+        files = ["pages/example.html", "pages/private.html"]
+        m.refresh_legacy_shells(self.root, files)
+        result = note.read_text()
+        self.assertIn(article, result)
+        self.assertIn("980px", result)
+        self.assertIn("visible", result)
+        self.assertNotIn("hidden", result)
+        self.assertEqual(private.read_bytes(), original)
+        m.refresh_legacy_shells(self.root, files)
+        self.assertEqual(note.read_text(), result)
+
     def test_missing_header(self):
         self.path.write_text(note().replace("#+SOURCE: 用户提供\n", ""), encoding="utf-8")
         with self.assertRaises(m.Invalid): m.validate(self.root)

@@ -261,7 +261,7 @@ Each entry is (RAW . DISPLAY), for example ((\"Sql\" . \"SQL\"))."
   :type '(alist :key-type string :value-type string)
   :group 'org-museum)
 
-(defcustom org-museum-article-max-width 1320
+(defcustom org-museum-article-max-width 980
   "Maximum desktop article width in CSS pixels.
 The exporter writes this value as a page-local CSS custom property so the
 bundled responsive layout can preserve the configured reading measure."
@@ -3441,6 +3441,33 @@ CONTENTS and INFO retain the standard HTML export behavior."
 ;; §12  POST-PROCESSING  [Fix-05]
 ;; ============================================================
 
+(defun org-museum--pp-deduplicate-numbers ()
+  "Drop generated numbers only for manually numbered headings and their TOC links."
+  (let ((manual (concat "\\(?:[一二三四五六七八九十百零〇两]+[、．.]"
+                        "\\|[（(][一二三四五六七八九十百零〇两0-9]+[）)]"
+                        "\\|第[一二三四五六七八九十百零〇两0-9]+[章节篇部]分?[：:、．.[:space:]]"
+                        "\\|[0-9]+\\(?:\\.[0-9]+\\)*\\(?:[、．]\\|\\.[[:space:]]\\)\\)"))
+        ids)
+    (goto-char (point-min))
+    (while (re-search-forward
+            (concat "<\\(pre\\|code\\|script\\|style\\|textarea\\)\\b[^>]*>\\|"
+                    "<h[2-6] id=\"\\([^\"]+\\)\">"
+                    "\\(<span class=\"section-number-[0-9]+\">\\([0-9.]+\\)</span> *\\)"
+                    "<span class=\"museum-heading-level-[0-9]+\">" manual) nil t)
+      (if (match-string 1)
+          (search-forward (concat "</" (match-string 1) ">") nil 'move)
+        (push (cons (match-string 2) (match-string 4)) ids)
+        (replace-match "" t t nil 3)))
+    (goto-char (point-min))
+    (when (and ids (search-forward "<div id=\"text-table-of-contents\"" nil t))
+      (let ((end (save-excursion (search-forward "</div>" nil t))))
+        (when end
+          (save-restriction
+            (narrow-to-region (point) end)
+            (while (re-search-forward "<li><a href=\"#\\([^\"]+\\)\">\\(\\([0-9.]+\\.\\) +\\)" nil t)
+              (when (equal (cdr (assoc (match-string 1) ids)) (match-string 3))
+                (replace-match "" t t nil 2)))))))))
+
 (defun org-museum--postprocess-html (out-file org-file)
   "Wrap, inject sidebars, nav, and scripts into OUT-FILE.
 [Fix-05] Short-circuits if pp-wrap-content-div fails, adding the
@@ -3458,6 +3485,7 @@ malformed HTML."
     (org-museum--pp-annotate-local-file-links)
     (org-museum--pp-stabilize-heading-anchors org-file)
     (org-museum--pp-stabilize-generated-anchors org-file)
+    (org-museum--pp-deduplicate-numbers)
     (org-museum--pp-wrap-tables)
     (org-museum--localize-generated-toc (org-museum--source-language org-file))
     (if (not (org-museum--pp-wrap-content-div out-file org-file))
@@ -6793,10 +6821,10 @@ KIND is one of `home', `article', `timeline', `graph', or `related'."
             "        <div class=\"museum-settings-section\">\n"
             "          <div class=\"museum-settings-section-title\">阅读栏宽</div>\n"
             "          <div class=\"museum-theme-segmented museum-settings-segmented-4\" role=\"group\" aria-label=\"正文宽度选择\">\n"
-            "            <button type=\"button\" class=\"museum-settings-segment-btn\" data-reading-width=\"980\" aria-pressed=\"false\" title=\"紧凑阅读 980px\">980</button>\n"
-            "            <button type=\"button\" class=\"museum-settings-segment-btn\" data-reading-width=\"1024\" aria-pressed=\"false\" title=\"标准阅读 1024px\">1024</button>\n"
+            "            <button type=\"button\" class=\"museum-settings-segment-btn is-active\" data-reading-width=\"980\" aria-pressed=\"true\" title=\"标准阅读 980px\">980</button>\n"
+            "            <button type=\"button\" class=\"museum-settings-segment-btn\" data-reading-width=\"1024\" aria-pressed=\"false\" title=\"阅读栏宽 1024px\">1024</button>\n"
             "            <button type=\"button\" class=\"museum-settings-segment-btn\" data-reading-width=\"1180\" aria-pressed=\"false\" title=\"宽幅阅读 1180px\">1180</button>\n"
-            "            <button type=\"button\" class=\"museum-settings-segment-btn is-active\" data-reading-width=\"1320\" aria-pressed=\"true\" title=\"超宽阅读 1320px\">1320</button>\n"
+            "            <button type=\"button\" class=\"museum-settings-segment-btn\" data-reading-width=\"1320\" aria-pressed=\"false\" title=\"超宽阅读 1320px\">1320</button>\n"
             "          </div>\n"
             "        </div>\n"
             "        <div class=\"museum-settings-section\">\n"
@@ -8614,6 +8642,17 @@ var identity=document.getElementById('museum-article-identity');
 var articleTitle=document.querySelector('.article-container > .title');
 var articleScroller=document.getElementById('main-scroll')||window;
 var identityFrame=0;
+var searchOrigin=0;
+function compactSearch(){
+  var y=articleScroller===window?window.scrollY:articleScroller.scrollTop;
+  var root=document.documentElement;
+  if(y<60||y<searchOrigin-12||window.innerWidth>820){
+    root.classList.remove('museum-compact-search');
+  }else if(y>160&&y>searchOrigin+12){
+    root.classList.add('museum-compact-search');
+  }
+  if(Math.abs(y-searchOrigin)>12||y<60)searchOrigin=y;
+}
 var identityHeading=window.orgMuseumActiveHeading||null;
 function updateIdentitySection(detail){
   if(detail)identityHeading=detail;
@@ -8623,6 +8662,7 @@ function updateIdentitySection(detail){
 }
 function updateArticleIdentity(){
   identityFrame=0;if(!identity||!articleTitle)return;
+  compactSearch();
   var topbar=document.querySelector('.museum-topbar');
   var threshold=topbar?topbar.getBoundingClientRect().bottom+8:8;
   var show=articleTitle.getBoundingClientRect().bottom<=threshold;
@@ -8926,18 +8966,17 @@ window.addEventListener('pageshow',startReadingSession);
       (princ "  <div class=\"sidebar-starter-section\">\n")
       (princ "    <div class=\"sidebar-starter-header\"><span class=\"starter-tag\">推荐新手起点</span></div>\n")
       (princ "    <div class=\"sidebar-starter-pills\">\n")
-      (princ (format "      <a class=\"sidebar-starter-pill\" href=\"%s\"><span>🦆</span> DuckDB 实战入门</a>\n"
-                     (replace-regexp-in-string "\\\\" "/"
-                                               (org-museum--relative-path
-                                                (expand-file-name "pages/sql/duckdb.html" shared-root) out-file))))
-      (princ (format "      <a class=\"sidebar-starter-pill\" href=\"%s\"><span>⚡</span> Org Babel 计算笔记</a>\n"
-                     (replace-regexp-in-string "\\\\" "/"
-                                               (org-museum--relative-path
-                                                (expand-file-name "pages/Emacs/Org/org-babel-01-execution-foundations.html" shared-root) out-file))))
-      (princ (format "      <a class=\"sidebar-starter-pill\" href=\"%s\"><span>🏛</span> 概念边界与本体建模</a>\n"
-                     (replace-regexp-in-string "\\\\" "/"
-                                               (org-museum--relative-path
-                                                (expand-file-name "pages/ontology/ontology-concept-boundaries.html" shared-root) out-file))))
+      (dolist (entry '(("pages/sql/duckdb.html" . "🦆 DuckDB 实战入门")
+                       ("pages/Emacs/Org/org-babel-01-execution-foundations.html" . "⚡ Org Babel 计算笔记")
+                       ("pages/ontology/ontology-concept-boundaries.html" . "🏛 概念边界与本体建模")))
+        (let ((file (expand-file-name (car entry) shared-root)))
+          (when (and (file-readable-p file)
+                     (not (with-temp-buffer
+                            (insert-file-contents file nil 0 1024)
+                            (search-forward "org-museum-privacy-placeholder" nil t))))
+            (princ (format "      <a class=\"sidebar-starter-pill\" href=\"%s\">%s</a>\n"
+                           (subst-char-in-string ?\\ ?/ (org-museum--relative-path file out-file))
+                           (cdr entry))))))
       (princ "    </div>\n")
       (princ "  </div>\n")
       (princ (org-museum--sidebar-fx-controls))
@@ -13633,6 +13672,7 @@ function initReadingActions(){
     more.textContent=open?'收起':'更多';
   });
   more.className='museum-reading-more';
+  more.title='显示或收起复制、代码及视图工具';
   more.setAttribute('aria-expanded','false');
   action('复制链接',function(button){
     var url=new URL(location.href);url.search='';copy(url.href,button);
@@ -13694,6 +13734,18 @@ function initLightbox(){
   ol.setAttribute('role','dialog');ol.setAttribute('aria-modal','true');
   ol.setAttribute('aria-label','图片预览');ol.hidden=true;
   var oli=document.createElement('img');oli.alt='';
+  var stage=document.createElement('div');stage.className='museum-image-stage';
+  stage.appendChild(oli);
+  var zoom=document.createElement('button');zoom.type='button';
+  function setZoom(on){
+    stage.classList.toggle('is-zoomed',on);
+    zoom.textContent=on?'适应屏幕':'放大';
+    zoom.setAttribute('aria-pressed',String(on));
+    stage.scrollLeft=stage.scrollTop=0;
+  }
+  function toggleZoom(){setZoom(!stage.classList.contains('is-zoomed'));}
+  zoom.addEventListener('click',toggleZoom);
+  oli.addEventListener('click',toggleZoom);
   var caption=document.createElement('p');caption.className='image-lightbox-caption';
   caption.setAttribute('role','status');
   var toolbar=document.createElement('div');toolbar.className='image-lightbox-toolbar';
@@ -13705,8 +13757,8 @@ function initLightbox(){
   var lastFocus=null,background=[],activeIndex=0;
   var images=Array.from(document.querySelectorAll('.article-container img')).filter(function(img){return !img.closest('a');});
   if(!images.length)return;
-  toolbar.appendChild(previous);toolbar.appendChild(next);toolbar.appendChild(original);toolbar.appendChild(close);
-  ol.appendChild(oli);ol.appendChild(caption);ol.appendChild(toolbar);document.body.appendChild(ol);
+  toolbar.appendChild(previous);toolbar.appendChild(next);toolbar.appendChild(zoom);toolbar.appendChild(original);toolbar.appendChild(close);
+  ol.appendChild(stage);ol.appendChild(caption);ol.appendChild(toolbar);document.body.appendChild(ol);
   function hideLightbox(){
     ol.classList.remove('visible');ol.hidden=true;
     background.forEach(function(item){item.element.inert=item.inert;});background=[];
@@ -13717,6 +13769,7 @@ function initLightbox(){
     activeIndex=(index+images.length)%images.length;
     var img=images[activeIndex];oli.src=img.currentSrc||img.src;oli.alt=img.alt||'';
     original.href=oli.src;
+    setZoom(false);
     caption.textContent=(activeIndex+1)+' / '+images.length+(img.alt?' · '+img.alt:'');
     previous.hidden=next.hidden=images.length<2;
   }
@@ -13733,9 +13786,15 @@ function initLightbox(){
   next.addEventListener('click',function(){showImage(activeIndex+1);});
   oli.addEventListener('error',function(){caption.textContent='图片加载失败，可尝试打开原图';});
   close.addEventListener('click',hideLightbox);
-  ol.addEventListener('click',function(event){if(event.target===ol)hideLightbox();});
+  ol.addEventListener('click',function(event){if(event.target===ol||event.target===stage)hideLightbox();});
   ol.addEventListener('keydown',function(event){
     if(event.key==='Escape'){event.preventDefault();hideLightbox();}
+    else if(stage.classList.contains('is-zoomed')&&/^Arrow(Left|Right|Up|Down)$/.test(event.key)){
+      event.preventDefault();
+      var step=Math.max(48,Math.round(stage.clientWidth/3));
+      stage.scrollBy(event.key==='ArrowLeft'?-step:event.key==='ArrowRight'?step:0,
+                     event.key==='ArrowUp'?-step:event.key==='ArrowDown'?step:0);
+    }
     else if(event.key==='ArrowLeft'){event.preventDefault();showImage(activeIndex-1);}
     else if(event.key==='ArrowRight'){event.preventDefault();showImage(activeIndex+1);}
     else if(event.key==='Tab'){
@@ -13748,6 +13807,11 @@ function initLightbox(){
   images.forEach(function(img){
     img.tabIndex=0;img.setAttribute('role','button');
     img.setAttribute('aria-label',(img.alt||'图片')+'，打开预览');
+    img.title='点击放大图片';
+    if(img.parentElement.classList.contains('museum-asset-image')){
+      var hint=document.createElement('span');hint.className='museum-zoom-hint';
+      hint.textContent='点击放大';hint.setAttribute('aria-hidden','true');img.after(hint);
+    }
     img.addEventListener('click',function(){showLightbox(img);});
     img.addEventListener('keydown',function(event){
       if(event.key==='Enter'||event.key===' '){event.preventDefault();showLightbox(img);}

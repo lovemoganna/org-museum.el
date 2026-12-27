@@ -223,6 +223,26 @@ assert.match(css,/#content \.article-container \.museum-asset-image > img\s*\{[^
 assert.match(css,/\.museum-table-scroll\s*\{[^}]*max-width: 100%;[^}]*overflow-x: auto;/);
 assert(css.includes('.museum-reading-more[aria-expanded="false"]'));
 for (const runtime of [source,fs.readFileSync(path.join(root,'resources/org-museum-article.js'),'utf8')]) {
+ // Keyboard panning must leave the current image selected.
+ const startKeys=runtime.indexOf("ol.addEventListener('keydown',function(event){");
+ const stopKeys=runtime.indexOf("  images.forEach(function(img)",startKeys);
+ let listener,zoomed=true,index=4;
+ const moves=[];
+ vm.runInNewContext(runtime.slice(startKeys,stopKeys),{
+   ol:{addEventListener:(_,fn)=>{listener=fn;}},
+   stage:{clientWidth:300,classList:{contains:()=>zoomed},scrollBy:(x,y)=>moves.push([x,y])},
+   activeIndex:index,showImage:n=>{index=n;}
+ });
+ for(const key of ['ArrowRight','ArrowDown','ArrowLeft','ArrowUp']){
+   let prevented=false;
+   listener({key,preventDefault(){prevented=true;}});
+   assert(prevented);
+   assert.equal(index,4);
+ }
+ assert.deepEqual(moves,[[100,0],[0,100],[-100,0],[0,-100]]);
+ zoomed=false;
+ listener({key:'ArrowRight',preventDefault(){}});
+ assert.equal(index,5);
  // A deferred article script runs at interactive, before media finishes loading.
  const start=runtime.indexOf('// Reading controls must not wait');
  const ready=runtime.slice(start,runtime.indexOf("window.addEventListener('load'",start));

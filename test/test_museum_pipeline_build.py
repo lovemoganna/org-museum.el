@@ -1,4 +1,6 @@
 """Run with MUSEUM_TEST_LEGACY pointing to a real legacy org-notes checkout."""
+import hashlib
+import re
 import importlib.util
 import json
 import os
@@ -84,7 +86,18 @@ class BatchBuild(unittest.TestCase):
                 asset.parent.mkdir(exist_ok=True)
                 asset.write_text("id,value\n1,2\n", encoding="utf-8")
                 output = Path(temporary) / "site"
-                receipt = m.build(root, ENGINE, output, os.getenv("MUSEUM_TEST_EMACS", "emacs"))
+                refresh = m.refresh_legacy_shells
+
+                def verify_before_refresh(site, preserved):
+                    # The publisher must preserve all archived bytes before the
+                    # separate local reading-shell migration runs.
+                    for old in (root / "pages").rglob("*.html"):
+                        self.assertEqual(old.read_bytes(), (site / old.relative_to(root)).read_bytes())
+                    refresh(site, preserved)
+
+                with patch.object(m, "refresh_legacy_shells", side_effect=verify_before_refresh) as migrate:
+                    receipt = m.build(root, ENGINE, output, os.getenv("MUSEUM_TEST_EMACS", "emacs"))
+                    migrate.assert_called_once()
                 self.assertFalse(marker.exists(), "Babel must never execute")
                 record = next(r for r in receipt["notes"] if r["id"] == "note-e2e12345")
                 page = output / record["href"]
@@ -94,7 +107,38 @@ class BatchBuild(unittest.TestCase):
                 self.assertIn("note-e2e12345", (output / "resources/org-museum-related-data.js").read_text(encoding="utf-8"))
                 self.assertGreater(receipt["legacyPages"], 0)
                 for old in (root / "pages").rglob("*.html"):
-                    self.assertEqual(old.read_bytes(), (output / old.relative_to(root)).read_bytes())
+                    original = old.read_bytes()
+                    exported = (output / old.relative_to(root)).read_bytes()
+                    if original == exported:
+                        continue
+                    self.assertNotIn(b'org-museum-privacy-placeholder', original[:1024])
+                    layout = b'<div id="content" class="museum-article-layout"'
+                    sidebar = b'<aside id="org-museum-sidebar"'
+                    head, marker, rest = original.partition(layout)
+                    self.assertTrue(marker)
+                    body, aside, tail = rest.partition(sidebar)
+                    for old_text, new_text in (
+                        ('segment-btn is-active" data-reading-width="1320" aria-pressed="true"',
+                         'segment-btn" data-reading-width="1320" aria-pressed="false"'),
+                        ('segment-btn" data-reading-width="980" aria-pressed="false"',
+                         'segment-btn is-active" data-reading-width="980" aria-pressed="true"'),
+                        ('title="紧凑阅读 980px"', 'title="标准阅读 980px"'),
+                        ('title="标准阅读 1024px"', 'title="阅读栏宽 1024px"'),
+                    ):
+                        head = head.replace(old_text.encode(), new_text.encode())
+                    for name in ("org-museum-theme.js", "org-museum-article.js", "org-museum.css"):
+                        asset = output / "resources" / name
+                        prefix = b"resources/" + name.encode() + b"?v="
+                        if prefix in head or prefix in tail:
+                            digest = hashlib.sha256(asset.read_bytes()).hexdigest()[:12].encode()
+                            pattern = re.escape(prefix) + b"[a-f0-9]+"
+                            head = re.sub(pattern, prefix + digest, head)
+                            tail = re.sub(pattern, prefix + digest, tail)
+                    for width in (b"1024", b"1180", b"1320"):
+                        old_width = b' style="--museum-article-max-width: ' + width + b'px"'
+                        if body.startswith(old_width):
+                            body = old_width.replace(width, b"980") + body[len(old_width):]
+                    self.assertEqual(head + marker + body + aside + tail, exported, str(old))
                 self.assertFalse((output / "notes").exists())
             finally:
                 os.environ.pop("MUSEUM_PROBE", None)

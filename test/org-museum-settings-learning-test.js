@@ -221,6 +221,9 @@ vm.runInNewContext(source, context);
 
 console.log('Testing Reading & Typography settings...');
 
+assert.equal(docEl.dataset.readingWidth, '980');
+assert.equal(widthButtons[0].getAttribute('aria-pressed'), 'true');
+
 // 1. Test Reading Size change
 sizeButtons[0].listeners.click();
 assert.equal(docEl.dataset.readingSize, 'sm');
@@ -273,6 +276,12 @@ assert.equal(docEl.dataset.readingTone, 'warm');
 assert.equal(docEl.dataset.readingLine, 'relaxed');
 assert.equal(sceneButtons[0].getAttribute('aria-pressed'), 'true');
 assert.equal(sceneButtons[2].getAttribute('aria-pressed'), 'false');
+sceneButtons[1].listeners.click(); // standard
+assert.equal(docEl.dataset.readingWidth, '980');
+assert.equal(mockLocalStorage.getItem('org-museum-reading-width'), '980');
+assert.equal(sceneButtons[1].getAttribute('aria-pressed'), 'true');
+widthButtons[3].listeners.click();
+assert.equal(sceneButtons[1].getAttribute('aria-pressed'), 'false');
 console.log('✓ Scene reading presets (eyecare, dense, standard) work as expected');
 
 // 3.3 Test Zen distraction-free reading mode
@@ -364,7 +373,7 @@ mockLocalStorage.setItem('org-museum-api-key', 'secret-key-123');
 // Test Appearance-only reset
 resetAppearanceBtn.listeners.click();
 assert.equal(docEl.dataset.readingSize, 'md');
-assert.equal(docEl.dataset.readingWidth, '1320');
+assert.equal(docEl.dataset.readingWidth, '980');
 assert.equal(docEl.dataset.readingFont, 'sans');
 assert.equal(docEl.dataset.readingTone, 'default');
 assert.equal(docEl.dataset.readingLine, 'standard');
@@ -386,9 +395,10 @@ console.log('✓ Universal backup export, import, and clipboard copy verified');
 
 // 8. Test Full Factory Reset
 assert(Object.keys(stored).length > 0);
+widthButtons[3].listeners.click();
 resetBtn.listeners.click();
 assert.equal(docEl.dataset.readingSize, 'md');
-assert.equal(docEl.dataset.readingWidth, '1320');
+assert.equal(docEl.dataset.readingWidth, '980');
 assert.equal(docEl.dataset.readingFont, 'sans');
 assert.equal(docEl.dataset.beginnerMode, 'true');
 assert.equal(mockLocalStorage.getItem('org-museum-zen-mode'), null);

@@ -1760,7 +1760,7 @@
     (should (string-search "function startPeriodicSave" script))))
 
 (ert-deftest org-museum-article-width-is-configurable-and-exported ()
-  (should (= org-museum-article-max-width 1320))
+  (should (= org-museum-article-max-width 980))
   (let ((org-museum-article-max-width 912)
         (org-museum--index nil))
     (with-temp-buffer
@@ -1772,7 +1772,7 @@
   (with-temp-buffer
     (insert-file-contents
      (expand-file-name "resources/org-museum.css" org-museum-test--repo-root))
-    (should (search-forward "var(--museum-article-max-width, 1320px)" nil t))))
+    (should (search-forward "var(--museum-article-max-width, 980px)" nil t))))
 
 (ert-deftest org-museum-article-wrapper-survives-metadata-match-data ()
   "Metadata parsing must not invalidate the content replacement bounds."

@@ -348,6 +348,7 @@ function initReadingActions(){
     more.textContent=open?'收起':'更多';
   });
   more.className='museum-reading-more';
+  more.title='显示或收起复制、代码及视图工具';
   more.setAttribute('aria-expanded','false');
   action('复制链接',function(button){
     var url=new URL(location.href);url.search='';copy(url.href,button);
@@ -409,6 +410,18 @@ function initLightbox(){
   ol.setAttribute('role','dialog');ol.setAttribute('aria-modal','true');
   ol.setAttribute('aria-label','图片预览');ol.hidden=true;
   var oli=document.createElement('img');oli.alt='';
+  var stage=document.createElement('div');stage.className='museum-image-stage';
+  stage.appendChild(oli);
+  var zoom=document.createElement('button');zoom.type='button';
+  function setZoom(on){
+    stage.classList.toggle('is-zoomed',on);
+    zoom.textContent=on?'适应屏幕':'放大';
+    zoom.setAttribute('aria-pressed',String(on));
+    stage.scrollLeft=stage.scrollTop=0;
+  }
+  function toggleZoom(){setZoom(!stage.classList.contains('is-zoomed'));}
+  zoom.addEventListener('click',toggleZoom);
+  oli.addEventListener('click',toggleZoom);
   var caption=document.createElement('p');caption.className='image-lightbox-caption';
   caption.setAttribute('role','status');
   var toolbar=document.createElement('div');toolbar.className='image-lightbox-toolbar';
@@ -420,8 +433,8 @@ function initLightbox(){
   var lastFocus=null,background=[],activeIndex=0;
   var images=Array.from(document.querySelectorAll('.article-container img')).filter(function(img){return !img.closest('a');});
   if(!images.length)return;
-  toolbar.appendChild(previous);toolbar.appendChild(next);toolbar.appendChild(original);toolbar.appendChild(close);
-  ol.appendChild(oli);ol.appendChild(caption);ol.appendChild(toolbar);document.body.appendChild(ol);
+  toolbar.appendChild(previous);toolbar.appendChild(next);toolbar.appendChild(zoom);toolbar.appendChild(original);toolbar.appendChild(close);
+  ol.appendChild(stage);ol.appendChild(caption);ol.appendChild(toolbar);document.body.appendChild(ol);
   function hideLightbox(){
     ol.classList.remove('visible');ol.hidden=true;
     background.forEach(function(item){item.element.inert=item.inert;});background=[];
@@ -432,6 +445,7 @@ function initLightbox(){
     activeIndex=(index+images.length)%images.length;
     var img=images[activeIndex];oli.src=img.currentSrc||img.src;oli.alt=img.alt||'';
     original.href=oli.src;
+    setZoom(false);
     caption.textContent=(activeIndex+1)+' / '+images.length+(img.alt?' · '+img.alt:'');
     previous.hidden=next.hidden=images.length<2;
   }
@@ -448,9 +462,15 @@ function initLightbox(){
   next.addEventListener('click',function(){showImage(activeIndex+1);});
   oli.addEventListener('error',function(){caption.textContent='图片加载失败，可尝试打开原图';});
   close.addEventListener('click',hideLightbox);
-  ol.addEventListener('click',function(event){if(event.target===ol)hideLightbox();});
+  ol.addEventListener('click',function(event){if(event.target===ol||event.target===stage)hideLightbox();});
   ol.addEventListener('keydown',function(event){
     if(event.key==='Escape'){event.preventDefault();hideLightbox();}
+    else if(stage.classList.contains('is-zoomed')&&/^Arrow(Left|Right|Up|Down)$/.test(event.key)){
+      event.preventDefault();
+      var step=Math.max(48,Math.round(stage.clientWidth/3));
+      stage.scrollBy(event.key==='ArrowLeft'?-step:event.key==='ArrowRight'?step:0,
+                     event.key==='ArrowUp'?-step:event.key==='ArrowDown'?step:0);
+    }
     else if(event.key==='ArrowLeft'){event.preventDefault();showImage(activeIndex-1);}
     else if(event.key==='ArrowRight'){event.preventDefault();showImage(activeIndex+1);}
     else if(event.key==='Tab'){
@@ -463,6 +483,11 @@ function initLightbox(){
   images.forEach(function(img){
     img.tabIndex=0;img.setAttribute('role','button');
     img.setAttribute('aria-label',(img.alt||'图片')+'，打开预览');
+    img.title='点击放大图片';
+    if(img.parentElement.classList.contains('museum-asset-image')){
+      var hint=document.createElement('span');hint.className='museum-zoom-hint';
+      hint.textContent='点击放大';hint.setAttribute('aria-hidden','true');img.after(hint);
+    }
     img.addEventListener('click',function(){showLightbox(img);});
     img.addEventListener('keydown',function(event){
       if(event.key==='Enter'||event.key===' '){event.preventDefault();showLightbox(img);}
@@ -1082,6 +1107,17 @@ var identity=document.getElementById('museum-article-identity');
 var articleTitle=document.querySelector('.article-container > .title');
 var articleScroller=document.getElementById('main-scroll')||window;
 var identityFrame=0;
+var searchOrigin=0;
+function compactSearch(){
+  var y=articleScroller===window?window.scrollY:articleScroller.scrollTop;
+  var root=document.documentElement;
+  if(y<60||y<searchOrigin-12||window.innerWidth>820){
+    root.classList.remove('museum-compact-search');
+  }else if(y>160&&y>searchOrigin+12){
+    root.classList.add('museum-compact-search');
+  }
+  if(Math.abs(y-searchOrigin)>12||y<60)searchOrigin=y;
+}
 var identityHeading=window.orgMuseumActiveHeading||null;
 function updateIdentitySection(detail){
   if(detail)identityHeading=detail;
@@ -1091,6 +1127,7 @@ function updateIdentitySection(detail){
 }
 function updateArticleIdentity(){
   identityFrame=0;if(!identity||!articleTitle)return;
+  compactSearch();
   var topbar=document.querySelector('.museum-topbar');
   var threshold=topbar?topbar.getBoundingClientRect().bottom+8:8;
   var show=articleTitle.getBoundingClientRect().bottom<=threshold;

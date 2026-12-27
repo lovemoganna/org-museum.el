@@ -324,6 +324,10 @@ def legacy_records(root: Path):
             continue
         if not href.startswith("pages/") or not within(root, href).is_file():
             raise Invalid("legacy: catalog references a missing or invalid page")
+        # Keep the safe placeholder at its URL, out of public discovery.
+        with within(root, href).open("rb") as source_page:
+            if b'org-museum-privacy-placeholder' in source_page.read(1024):
+                continue
         result.append({k: page.get(k) for k in ("id", "title", "category", "tags", "description", "modifiedDate", "linksTo", "href")})
     return result
 
@@ -400,6 +404,52 @@ def write_sql_catalog(site: Path):
     (site / "sql-tutorials.json").write_text(json.dumps(entries, ensure_ascii=False), encoding="utf-8")
 
 
+def refresh_legacy_shells(site: Path, preserved):
+    """Migrate only the generated shell of archived pages in the disposable site."""
+    blocked = set()
+    for rel in preserved:
+        with (site / rel).open("rb") as stream:
+            if b'name="org-museum-privacy-placeholder"' in stream.read(1024):
+                blocked.add(rel)
+    versions = {}
+    for name in ("org-museum-theme.js", "org-museum-article.js", "org-museum.css"):
+        asset = site / "resources" / name
+        if asset.is_file():
+            versions[name] = hashlib.sha256(asset.read_bytes()).hexdigest()[:12]
+
+    for rel in preserved:
+        path = site / rel
+        if rel in blocked:
+            continue
+        original = path.read_bytes().decode("utf-8")
+        head, marker, rest = original.partition('<div id="content" class="museum-article-layout"')
+        if not marker:
+            continue
+        head = head.replace('segment-btn is-active" data-reading-width="1320" aria-pressed="true"',
+                            'segment-btn" data-reading-width="1320" aria-pressed="false"')
+        head = head.replace('segment-btn" data-reading-width="980" aria-pressed="false"',
+                            'segment-btn is-active" data-reading-width="980" aria-pressed="true"')
+        head = head.replace('title="紧凑阅读 980px"', 'title="标准阅读 980px"').replace(
+            'title="标准阅读 1024px"', 'title="阅读栏宽 1024px"')
+        body, sidebar, tail = rest.partition('<aside id="org-museum-sidebar"')
+        body = re.sub(r'^ style="--museum-article-max-width: (?:1024|1180|1320)px"',
+                      ' style="--museum-article-max-width: 980px"', body)
+        if sidebar:
+            navigation, end, scripts = tail.partition("</aside>")
+            links = {os.path.relpath(site / x, path.parent).replace(os.sep, "/") for x in blocked}
+            navigation = re.sub(
+                r'(?m)^[ \t]*(?:<li>)?<a (?:class="sidebar-starter-pill" )?href="([^"]+)">[^\r\n]*?</a>(?:</li>)?[ \t]*\r?$',
+                lambda m: "" if unquote(m[1]) in links else m[0], navigation)
+            tail = navigation + end + scripts
+        for name, digest in versions.items():
+            pattern = r'(resources/' + re.escape(name) + r'\?v=)[a-f0-9]+'
+            head = re.sub(pattern, lambda m: m[1] + digest, head)
+            tail = re.sub(pattern, lambda m: m[1] + digest, tail)
+        updated = head + marker + body + sidebar + tail
+        if updated != original:
+            path.write_bytes(updated.encode("utf-8"))
+
+
 def build(root: Path, engine: Path, output: Path, emacs: str):
     root, engine, output = root.resolve(), engine.resolve(), output.resolve()
     if output.exists():
@@ -466,6 +516,7 @@ def build(root: Path, engine: Path, output: Path, emacs: str):
                 merged.update({item["id"]: item for item in current["assets"]})
                 current["assets"] = list(merged.values())
                 (candidate / "assets.json").write_text(json.dumps(current, ensure_ascii=False), encoding="utf-8")
+        refresh_legacy_shells(candidate, preserved)
         inject_labs(source, engine, candidate, records)
         check_site(candidate, records)
         sha = git(root, "rev-parse", "HEAD")

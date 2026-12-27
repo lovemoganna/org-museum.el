@@ -155,7 +155,7 @@ vm.runInNewContext(scriptContent, {
 const cssContent = fs.readFileSync(path.join(root, "resources/org-museum.css"), "utf8");
 
 // Requirement 1: Article width & wide-screen check
-assert.ok(cssContent.includes("--museum-article-max-width, 1320px)"), "CSS must fallback to 1320px");
+assert.ok(cssContent.includes("--museum-article-max-width, 980px)"), "CSS must fallback to 980px");
 assert.ok(!cssContent.includes("calc(100vw - 520px)"), "CSS must not clamp wide screens with 520px bottleneck");
 
 // Requirement 2: Org Buffer Components
