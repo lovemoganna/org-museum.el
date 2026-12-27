@@ -92,6 +92,12 @@ def check_sql(page, site, notes):
         page.goto(urljoin(site, href) + '#lab-' + unit, wait_until='domcontentloaded')
         root = page.locator('#lab-' + unit)
         root.locator('summary').press('Enter')
+        query = root.get_by_label('SQL 查询', exact=True)
+        paint = root.locator('.lab-syntax').first
+        expect(paint.locator('.hljs-keyword').first).to_be_visible()
+        assert paint.text_content() == query.input_value()
+        assert paint.evaluate("""el => getComputedStyle(el).color !==
+            getComputedStyle(el.querySelector('.hljs-keyword')).color""")
         run = root.get_by_role('button', name='执行 SQL', exact=True)
         feedback = root.locator('.lab-feedback')
         run.press('Enter')
@@ -100,14 +106,28 @@ def check_sql(page, site, notes):
             root.get_by_role('button', name='比较两种写法').press('Enter')
             other = root.get_by_label('对照 SQL', exact=True)
             expect(other).to_be_visible()
+            mirror = root.locator('.lab-syntax').last
+            expect(mirror.locator('.hljs-keyword').first).to_be_visible()
+            assert mirror.text_content() == other.input_value()
             run.press('Enter')
             expect(feedback).to_contain_text('A 与 B 的列名、行序和值相同', timeout=12000)
             other.fill('SELECT id FROM scores ORDER BY id')
+            expect(mirror).to_have_text(other.input_value())
             expect(root.locator('.lab-actual table')).to_have_count(0)
             run.press('Enter')
             expect(feedback).to_contain_text('A 与 B 的结果不同', timeout=12000)
             expect(root.locator('.lab-actual table')).to_have_count(2)
             expect(root.locator('.lab-actual').last).to_contain_text('B · SQLite 实际结果')
+            other.fill("-- <img src=x>\n" + "SELECT '中文', 10 FROM scores ORDER BY id\n" * 24)
+            expect(mirror.locator('img')).to_have_count(0)
+            assert mirror.text_content() == other.input_value()
+            other.press('Control+End')
+            page.wait_for_function("""() => {
+                const input = document.querySelector('#lab-sql-win-009 textarea[aria-label="对照 SQL"]');
+                const mirror = input.previousElementSibling;
+                return input.scrollTop > 0 && input.scrollTop === mirror.scrollTop &&
+                       input.scrollHeight === mirror.scrollHeight;
+            }""", timeout=5000)
         print('PASS', unit, 'SQLite', flush=True)
 
 

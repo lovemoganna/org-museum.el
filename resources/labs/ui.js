@@ -20,6 +20,58 @@ function node(tag, cls, ...children) {
   return element;
 }
 const div = (cls, ...children) => node('div', cls, ...children);
+
+// Reuse the article highlighter. Some lessons have no static source blocks.
+let sqlReady;
+function loadSqlColors() {
+  if (window.hljs) return Promise.resolve();
+  return sqlReady ??= new Promise(resolve => {
+    const url = new URL('../highlight.min.js', import.meta.url);
+    const pending = Array.from(document.scripts).find(s => s.src.split('?')[0] === url.href);
+    const script = pending || document.createElement('script');
+    script.addEventListener('load', resolve, {once:true});
+    script.addEventListener('error', resolve, {once:true});
+    // A script left behind by an earlier failed article load won't fire again.
+    if (pending) setTimeout(resolve, 5000);
+    if (!pending) {
+      script.src = url.href;
+      document.head.append(script);
+    }
+  });
+}
+
+function sqlEditor(label) {
+  const input = node('textarea');
+  input.spellcheck = false;
+  input.setAttribute('aria-label', label);
+  const mirror = div('syntax');
+  // Without the matching lab stylesheet the native textarea is sufficient.
+  mirror.style.display = 'var(--lab-syntax-display, none)';
+  mirror.setAttribute('aria-hidden', 'true');
+  const box = div('editor', mirror, input);
+  function sync() {
+    mirror.style.width = input.clientWidth + 'px';
+    mirror.style.height = input.clientHeight + 'px';
+    mirror.scrollTop = input.scrollTop;
+    mirror.scrollLeft = input.scrollLeft;
+  }
+  function paint() {
+    box.classList.remove('lab-colored');
+    const sql = input.value;
+    if (!box.isConnected || !window.hljs?.getLanguage('sql') || sql.length > 12000) return;
+    try {
+      // Only use escaped SQL emitted by the bundled grammar, never raw input.
+      mirror.innerHTML = window.hljs.highlight(sql, {language:'sql'}).value;
+      if (mirror.textContent !== sql) return;
+      box.classList.add('lab-colored');
+      sync();
+    } catch { /* Keep the native textarea readable. */ }
+  }
+  input.addEventListener('input', paint);
+  input.addEventListener('scroll', sync);
+  new ResizeObserver(sync).observe(input);
+  return {input, box, paint, set(sql) { input.value = sql; paint(); }};
+}
 function button(text, action, cls) {
   const el = node('button', cls, text);
   el.type = 'button';
@@ -95,26 +147,24 @@ function mount(root) {
   const prediction = div('prediction');
   const note = div('note');
   note.setAttribute('role', 'status');
-  const editor = node('textarea');
-  editor.spellcheck = false;
-  editor.setAttribute('aria-label', 'SQL 查询');
+  const primary = sqlEditor('SQL 查询');
+  const editor = primary.input;
   const feedback = div('feedback');
   feedback.setAttribute('role', 'status');
   const actual = div('actual');
-  const second = node('textarea');
-  second.spellcheck = false;
-  second.setAttribute('aria-label', '对照 SQL');
+  const comparison = sqlEditor('对照 SQL');
+  const second = comparison.input;
   const alternate = div('actual');
-  const editors = div('pair', editor);
+  const editors = div('pair', primary.box);
   const resultsPair = div('pair', actual);
   const compare = button('比较两种写法', () => {
     if (second.isConnected) {
-      second.remove();
+      comparison.box.remove();
       alternate.remove();
       compare.textContent = '比较两种写法';
     } else {
-      second.value = model?.sql || editor.value;
-      editors.append(second);
+      editors.append(comparison.box);
+      comparison.set(model?.sql || editor.value);
       resultsPair.append(alternate);
       compare.textContent = '关闭对照';
       second.focus();
@@ -137,7 +187,7 @@ function mount(root) {
   }
   editor.oninput = () => { custom = editor.value !== model?.sql; stale(); };
   const restore = button('载入当前规则', () => {
-    if (model) { custom = false; editor.value = model.sql; stale(); }
+    if (model) { custom = false; primary.set(model.sql); stale(); }
   });
   const run = button('执行 SQL', async () => {
     const active = ++revision;
@@ -175,6 +225,12 @@ function mount(root) {
   const panel = node('details', 'sql', node('summary', '', '编辑 SQL，用 SQLite 验证'),
     div('hint', '本机隔离执行 · 仅限示例词表内的单条 SELECT · 虚构数据'), div('schema', schema),
     editors, div('actions', run, restore, compare), feedback, resultsPair);
+  panel.addEventListener('toggle', async () => {
+    if (!panel.open) return;
+    await loadSqlColors();
+    primary.paint();
+    if (second.isConnected) comparison.paint();
+  });
 
   function refresh() {
     const invalid = sources.querySelector('input:invalid');
@@ -190,7 +246,7 @@ function mount(root) {
       const [output, message] = results(kind, data, rule, model.rows, focus);
       prediction.replaceChildren(output);
       note.textContent = message;
-      if (!custom) editor.value = model.sql;
+      if (!custom) primary.set(model.sql);
     }
     restore.disabled = !model;
     stale();

@@ -130,13 +130,49 @@ body.museum-labs-page #content :is(.MathJax_Display, mjx-container[display]) {
 #content .lab-sql { margin: .9rem 0 0; padding: 0; background: transparent; border: 0; }
 .lab-sql summary { padding: .5rem 0; font-size: .95rem; }
 .lab-schema { margin: .3rem 0 .6rem; }
-#content .lab-body textarea {
+#content .lab-body .lab-editor :is(textarea, .lab-syntax) {
   display: block;
   width: 100%;
-  height: 14rem;
-  resize: vertical;
   font: 400 .91rem/1.6 var(--museum-mono-font);
   padding: .7rem;
+  letter-spacing: normal;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  tab-size: 4;
+  font-variant-ligatures: none;
+}
+#content .lab-body textarea { height: 14rem; resize: vertical; }
+.lab-editor { position: relative; background: var(--museum-surface); border-radius: 5px; }
+.lab-syntax {
+  visibility: hidden;
+  position: absolute;
+  inset: 1px auto auto 1px;
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+  color: var(--museum-text);
+}
+.lab-syntax::after { content: "\200b"; }
+#content .lab-syntax span { font: inherit; color: inherit; }
+#content .lab-syntax :is(.hljs-keyword,.hljs-literal) { color: #80358c; }
+#content .lab-syntax :is(.hljs-built_in,.hljs-type,.hljs-title) { color: #095e9b; }
+#content .lab-syntax .hljs-number { color: #944310; }
+#content .lab-syntax .hljs-string { color: #116549; }
+#content .lab-syntax .hljs-comment { color: #586473; }
+[data-theme="dark"] #content .lab-syntax :is(.hljs-keyword,.hljs-literal) { color: #ecabf2; }
+[data-theme="dark"] #content .lab-syntax :is(.hljs-built_in,.hljs-type,.hljs-title) { color: #8ccffa; }
+[data-theme="dark"] #content .lab-syntax .hljs-number { color: #ffc48d; }
+[data-theme="dark"] #content .lab-syntax .hljs-string { color: #8cdbb2; }
+[data-theme="dark"] #content .lab-syntax .hljs-comment { color: #b4becb; }
+@media screen and (forced-colors: none) {
+  .lab-colored .lab-syntax { --lab-syntax-display: block; visibility: visible; }
+  #content .lab-body .lab-colored textarea {
+    position: relative;
+    background: transparent;
+    color: transparent;
+    caret-color: var(--museum-text);
+  }
+  #content .lab-colored textarea::selection { background: Highlight; color: HighlightText; }
 }
 .lab-actions, .lab-feedback:not(:empty), .lab-actual:not(:empty) { margin-top: .9rem; }
 .lab-actual { overflow-x: auto; }
