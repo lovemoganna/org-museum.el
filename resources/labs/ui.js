@@ -31,8 +31,8 @@ function loadSqlColors() {
     const script = pending || document.createElement('script');
     script.addEventListener('load', resolve, {once:true});
     script.addEventListener('error', resolve, {once:true});
-    // A script left behind by an earlier failed article load won't fire again.
-    if (pending) setTimeout(resolve, 5000);
+    // Never race a slow article script against a timer. Editing stays native
+    // while the shared request is pending, and load repaints the current SQL.
     if (!pending) {
       script.src = url.href;
       document.head.append(script);
