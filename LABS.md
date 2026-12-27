@@ -8,6 +8,10 @@ V1 继续支持三个 SQL 单元。打开 SQL 后选择「比较两种写法」�
 
 V2 在原有叶子章节下声明 variable、relation、process 或 decision。每个实验使用本节 CUSTOM_ID。标题属性抽屉紧跟标题，声明后以独立静态段落结束本节。决策题避免提前给出结论，禁用脚本时可展开参考判断。发布器重新验算可计算结果，决策参考答案的业务依据仍需作者审核。详见 [技能及字段](skills/interactive-knowledge-engineering/SKILL.md)。
 
+SQL 编辑器保留原生选区和撤销。行号按换行符计数，软换行不增加行号。按 Ctrl+Enter 或 ⌘+Enter 执行当前实验。词表校验能定位时显示查询侧和错误行。单栏对照预期，双栏按位置比较 A 与 B，差异数包括列名和缺失单元格。加载和初始化最多 60 秒，收到就绪消息后才开始 5 秒查询计时。
+
+V2 decision 可选顶层 counter，字段限定为 facts、answer、evidence、condition 和 expected。与原题共用问题和选项。两组事实按集合比较，答案和依据也必须改变。作者命令 `draft decision.json --paired` 可生成一条可切换情境的声明。未作答前不可见另一情境的解释。两种情境都保留无脚本折叠答案。
+
 ## 复验
 
 从引擎根目录运行。笔记目录按实际位置调整。预览输出应使用新目录。浏览器测试依赖 Python Playwright 和 Chromium，持续集成使用运行器自带的 Chrome。

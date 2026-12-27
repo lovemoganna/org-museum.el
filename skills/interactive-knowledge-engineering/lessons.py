@@ -144,7 +144,9 @@ def pair(draft, pipeline):
         counter = draft.get('counter')
         if type(counter) is not dict or set(counter) != {'facts','answer','evidence','condition'}:
             raise ValueError('Decision counter requires facts, answer, evidence and condition')
-        if any(counter[k] == data[k] for k in ('facts','answer','evidence')):
+        if (not isinstance(counter['facts'], list) or not all(isinstance(f, str) for f in counter['facts'])
+                or set(counter['facts']) == set(data['facts'])
+                or any(counter[k] == data[k] for k in ('answer','evidence'))):
             raise ValueError('Change the facts, answer and explanation together')
         data.update(counter)
         if data['facts'] == baseline['data']['facts'] or data['options'] != baseline['data']['options']:
@@ -189,6 +191,7 @@ def main():
     query.add_argument('--json', action='store_true')
     make = cmd.add_parser('draft')
     make.add_argument('input', type=Path)
+    make.add_argument('--paired', action='store_true', help='Embed the counterexample in a decision lesson')
     args = p.parse_args()
     spec = importlib.util.spec_from_file_location('pipeline', args.engine/'tools/museum_pipeline.py')
     engine = importlib.util.module_from_spec(spec)
@@ -197,7 +200,17 @@ def main():
         rows = scan(args.root.resolve(), engine)
         print(json.dumps(rows, ensure_ascii=False, indent=2) if args.json else '\n'.join(report(rows)))
     else:
-        for line in pair(json.loads(args.input.read_text('utf-8-sig')), engine):
+        lines = pair(json.loads(args.input.read_text('utf-8-sig')), engine)
+        if args.paired:
+            original, other = [json.loads(line.split(': ', 1)[1]) for line in lines]
+            if original['kind'] != 'decision':
+                p.error('--paired requires a decision')
+            original['counter'] = {k:v for k,v in other['data'].items() if k != 'options'}
+            original['counter']['expected'] = other['expected']
+            payload = json.dumps(original, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+            engine.parse_lab(payload)
+            lines = ['#+MUSEUM_LAB: ' + payload]
+        for line in lines:
             print(line)
 
 

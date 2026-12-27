@@ -48,16 +48,56 @@ function sqlEditor(label) {
   // Without the matching lab stylesheet the native textarea is sufficient.
   mirror.style.display = 'var(--lab-syntax-display, none)';
   mirror.setAttribute('aria-hidden', 'true');
-  const box = div('editor', mirror, input);
+  // Measure each logical line with the same wrapping as the textarea.
+  // The numbers stay in the margin even when the query spans visual rows.
+  const lines = div('lines');
+  lines.style.display = 'var(--lab-lines-display, none)';
+  lines.setAttribute('aria-hidden', 'true');
+  const box = div('editor', lines, mirror, input);
+  let current, errorLine, numberedSql;
+  function trackCaret() {
+    if (!lines.childElementCount) return;
+    const pos = input.selectionDirection === 'backward' ? input.selectionStart : input.selectionEnd;
+    const row = lines.children[input.value.slice(0, pos).split('\n').length - 1];
+    if (row === current) return;
+    current?.classList.remove('lab-current');
+    current = row;
+    current?.classList.add('lab-current');
+  }
+  function markError(line) {
+    errorLine?.classList.remove('lab-line-error');
+    errorLine = line ? lines.children[line - 1] : null;
+    if (errorLine) {
+      errorLine.classList.add('lab-line-error');
+      input.scrollTop = errorLine.offsetTop - input.clientHeight / 3;
+      sync();
+    }
+  }
   function sync() {
     mirror.style.width = input.clientWidth + 'px';
     mirror.style.height = input.clientHeight + 'px';
     mirror.scrollTop = input.scrollTop;
     mirror.scrollLeft = input.scrollLeft;
+    lines.style.width = mirror.style.width;
+    lines.style.height = mirror.style.height;
+    lines.scrollTop = input.scrollTop;
   }
   function paint() {
     box.classList.remove('lab-colored');
     const sql = input.value;
+    if (sql !== numberedSql) {
+      markError(null);
+      numberedSql = sql;
+      const rows = sql.length > 12000 ? [] : sql.split('\n');
+      lines.replaceChildren(...rows.map((text, i) => {
+        const row = div('line', text || '\u200b');
+        row.dataset.line = i + 1;
+        return row;
+      }));
+      box.style.setProperty('--lab-gutter', (String(rows.length).length + 3) + 'ch');
+      trackCaret();
+      sync();
+    }
     if (!box.isConnected || !window.hljs?.getLanguage('sql') || sql.length > 12000) return;
     try {
       // Only use escaped SQL emitted by the bundled grammar, never raw input.
@@ -68,9 +108,11 @@ function sqlEditor(label) {
     } catch { /* Keep the native textarea readable. */ }
   }
   input.addEventListener('input', paint);
+  for (const event of ['selectionchange', 'focus', 'keyup', 'click', 'select'])
+    input.addEventListener(event, trackCaret);
   input.addEventListener('scroll', sync);
   new ResizeObserver(sync).observe(input);
-  return {input, box, paint, set(sql) { input.value = sql; paint(); }};
+  return {input, box, paint, markError, set(sql) { input.value = sql; markError(null); paint(); trackCaret(); }};
 }
 function button(text, action, cls) {
   const el = node('button', cls, text);
@@ -105,6 +147,26 @@ function table(title, columns, rows, highlight = -1) {
   const body = t.createTBody();
   rows.forEach(row => line(body, row, false));
   return t;
+}
+// Compare positions, as in the existing ordered result contract. A missing
+// value is distinct from SQL NULL. Mark only cells that actually exist.
+function markDifferences(table, result, reference) {
+  const left = [result.columns, ...result.rows];
+  const right = [reference.columns, ...reference.rows];
+  let count = 0;
+  for (let r = 0; r < Math.max(left.length, right.length); r++) {
+    const a = left[r] || [], b = right[r] || [];
+    for (let c = 0; c < Math.max(a.length, b.length); c++) {
+      if (a[c] === b[c]) continue;
+      count++;
+      const cell = table.rows[r]?.cells[c];
+      if (!cell) continue;
+      cell.classList.add('lab-diff');
+      cell.title = c >= b.length ? '另一结果中没有此位置'
+        : '另一结果同位置为 ' + JSON.stringify(b[c]);
+    }
+  }
+  return count;
 }
 function results(kind, data, rule, rows, focus) {
   const title = '实时推演 · 预期结果';
@@ -180,6 +242,8 @@ function mount(root) {
 
   function stale() {
     ++revision;
+    primary.markError(null);
+    comparison.markError(null);
     actual.replaceChildren();
     alternate.replaceChildren();
     feedback.textContent = custom ? '保留了手写查询，请重新执行核对当前数据。' : '';
@@ -194,12 +258,20 @@ function mount(root) {
     run.disabled = true;
     actual.replaceChildren();
     alternate.replaceChildren();
-    feedback.textContent = 'SQLite 正在执行…';
+    primary.markError(null);
+    comparison.markError(null);
+    feedback.textContent = '正在加载 SQLite，加载时间不计入查询限时…';
+    let ready = 0, finished = false;
     try {
       const queries = second.isConnected ? [editor.value, second.value] : [editor.value];
       const [first, other] = await Promise.all(queries.map((sql,i) =>
-        execute(sql, structuredClone(data)).catch(error => {
-          throw new Error((queries.length > 1 ? (i ? 'B · ' : 'A · ') : '') + error.message);
+        execute(sql, structuredClone(data), () => {
+          if (active !== revision || finished) return;
+          feedback.textContent = ++ready === queries.length ? 'SQLite 正在执行…' : '正在等待另一侧的 SQLite 就绪…';
+        }).catch(error => {
+          const side = queries.length > 1 ? (i ? 'B · ' : 'A · ') : '';
+          const line = error.line ? '第 ' + error.line + ' 行 · ' : '';
+          throw Object.assign(new Error(side + line + error.message), {line:error.line, index:i});
         })));
       const {columns, rows} = first;
       if (active !== revision) return;
@@ -209,22 +281,40 @@ function mount(root) {
       feedback.textContent = same && names ? '核对通过，列名、行序与值均符合预期。'
         : same ? '行值相同，列名与预期不同。'
         : '结果与预期不同。请对照上表检查列顺序、行序和计算规则。';
+      const firstTable = table((other ? 'A · ' : '') + 'SQLite 实际结果 · ' + rows.length + ' 行', columns, rows);
+      const count = markDifferences(firstTable, first, other || model);
       if (other) {
-        const equal = JSON.stringify(first) === JSON.stringify(other);
+        const secondTable = table('B · SQLite 实际结果 · ' + other.rows.length + ' 行', other.columns, other.rows);
+        markDifferences(secondTable, other, first);
         feedback.textContent = 'A · ' + feedback.textContent +
-          (equal ? ' A 与 B 的列名、行序和值相同。' : ' A 与 B 的结果不同，请逐行对照。');
-        alternate.append(table('B · SQLite 实际结果 · ' + other.rows.length + ' 行', other.columns, other.rows));
+          (!count ? ' A 与 B 的列名、行序和值相同。' : ' A 与 B 的结果不同，按行列位置共 ' + count + ' 处差异（含表头）。');
+        alternate.append(secondTable);
+      } else if (count) {
+        feedback.textContent += ' 与预期共 ' + count + ' 处差异（含表头和缺失项）。';
       }
-      actual.append(table((other ? 'A · ' : '') + 'SQLite 实际结果 · ' + rows.length + ' 行', columns, rows));
+      actual.append(firstTable);
     } catch (err) {
-      if (active === revision) feedback.textContent = '执行失败 · ' + err.message;
+      if (active === revision) {
+        feedback.textContent = '执行失败 · ' + err.message;
+        if (err.line) (err.index ? comparison : primary).markError(err.line);
+      }
     } finally {
+      finished = true;
       if (active === revision) run.disabled = false;
     }
   }, 'primary');
+  for (const input of [editor, second]) {
+    input.setAttribute('aria-keyshortcuts', 'Control+Enter Meta+Enter');
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
+        event.preventDefault();
+        if (!event.repeat && !run.disabled) run.click();
+      }
+    });
+  }
   const panel = node('details', 'sql', node('summary', '', '编辑 SQL，用 SQLite 验证'),
     div('hint', '本机隔离执行 · 仅限示例词表内的单条 SELECT · 虚构数据'), div('schema', schema),
-    editors, div('actions', run, restore, compare), feedback, resultsPair);
+    editors, div('actions', run, restore, compare, div('hint', 'Ctrl / ⌘ + Enter 执行')), feedback, resultsPair);
   panel.addEventListener('toggle', async () => {
     if (!panel.open) return;
     await loadSqlColors();

@@ -176,7 +176,18 @@ body.museum-labs-page #content :is(.MathJax_Display, mjx-container[display]) {
 }
 .lab-actions, .lab-feedback:not(:empty), .lab-actual:not(:empty) { margin-top: .9rem; }
 .lab-actual { overflow-x: auto; }
+#content .lab-actual .lab-diff {
+  background: var(--lab-tint);
+  text-decoration: underline dotted var(--museum-accent) 2px;
+  text-underline-offset: .24em;
+}
 #content .lab-actual table { table-layout: fixed; width: 100%; }
+#content .lab-actual th {
+  text-transform: none;
+  letter-spacing: normal;
+  padding-inline: .16rem;
+  font: 500 .81rem/1.4 var(--museum-mono-font);
+}
 @container lab (max-width: 520px) {
   /* Keep all SQL fields visible, including long aliases and computed values. */
   #content .lab-actual thead {
@@ -216,4 +227,45 @@ body.museum-labs-page #content :is(.MathJax_Display, mjx-container[display]) {
 .lab-pair { display:grid; gap:.8rem; grid-template-columns:minmax(0,1fr); }
 @container lab (min-width: 740px) {
   .lab-pair:has(> :nth-child(2)) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+
+/* Keep the number layer outside the editable/accessible SQL. */
+@media screen and (forced-colors: none) {
+  #content .lab-body .lab-editor textarea { position: relative; background: transparent; }
+  #content .lab-body .lab-editor .lab-lines {
+    --lab-lines-display: block;
+    position: absolute;
+    inset: 1px auto auto 1px;
+    overflow: hidden;
+    user-select: none;
+    pointer-events: none;
+    color: transparent;
+    font: 400 .91rem/1.6 var(--museum-mono-font);
+    padding: .7rem;
+    letter-spacing: normal;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    tab-size: 4;
+    font-variant-ligatures: none;
+  }
+  #content .lab-body .lab-editor :is(textarea, .lab-syntax, .lab-lines) {
+    padding-left: var(--lab-gutter, 4ch);
+  }
+  .lab-lines .lab-line { position: relative; }
+  .lab-lines .lab-line::before {
+    content: attr(data-line);
+    position: absolute;
+    top: 0;
+    right: calc(100% + 1.25ch);
+    color: var(--lab-muted);
+    opacity: .8;
+  }
+  .lab-editor:focus-within .lab-current { background: var(--lab-tint); }
+  .lab-editor:focus-within .lab-current::before, .lab-lines .lab-line-error::before {
+    color: var(--museum-accent);
+    opacity: 1;
+    font-weight: 700;
+  }
+  .lab-lines .lab-line-error { box-shadow: inset 0 -2px var(--museum-accent); }
+  .lab-lines .lab-line-error::before { content: '!' attr(data-line); white-space: nowrap; }
 }

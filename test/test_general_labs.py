@@ -26,6 +26,21 @@ class GeneralContract(unittest.TestCase):
         self.check("decision",dict(facts=["缺证"],options=["否","是"],answer=0,
                    evidence="缺少来源",condition="待核"),"否")
 
+    def test_paired_decision(self):
+        base = dict(v=2, kind="decision", unit="case", question="是否足够",
+                    data=dict(facts=["无来源","待核"], options=["否","是"], answer=0,
+                              evidence="缺少来源", condition="待核"), expected="否")
+        counter = dict(facts=["已补充来源"], answer=1, evidence="来源可核验",
+                       condition="已核", expected="是")
+        def parse(**changes):
+            return m.parse_lab(json.dumps(dict(base, counter={**counter, **changes})))
+        self.assertEqual(parse()["counter"], counter)
+        for patch in [dict(expected="否"),dict(facts=["待核","无来源"]),dict(answer=0,expected="否"),
+                      dict(facts=["无来源","待核","待核"]),
+                      dict(answer=True),dict(code="alert"),dict(evidence="<script>")]:
+            with self.assertRaises(m.Invalid):
+                parse(**patch)
+
     def test_bad_inputs(self):
         for kind, data, expected in [
             ("relation",dict(nodes=[["A","甲","1"],["B","乙","2"]],

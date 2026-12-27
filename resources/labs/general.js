@@ -230,7 +230,7 @@ function processLab(data, area, note) {
   return stop;
 }
 
-function decision(data, area, note) {
+function decision(data, area, note, counter, second = false) {
   const facts = create('ul', 'gl-facts', ...data.facts.map(fact => create('li', '', fact)));
   const choices = div('gl-actions');
   data.options.forEach((text, i) => {
@@ -238,12 +238,20 @@ function decision(data, area, note) {
       for (const item of choices.children) item.disabled = true;
       note.replaceChildren(strong(i === data.answer ? '与参考判断一致。' : '与参考判断不同。'),
         div('', '你的判断：' + text), div('', '参考判断：' + compute('decision', data)),
-        div('', '证据缺口：' + data.evidence), div('', '适用条件：' + data.condition));
+        div('', (counter ? '判断依据：' : '证据缺口：') + data.evidence), div('', '适用条件：' + data.condition));
+      if (counter) {
+        note.append(control(second ? '返回原情境' : '改变证据，再判断', () => {
+          area.replaceChildren();
+          decision({...counter, options:data.options}, area, note, data, !second);
+          area.querySelector('button').focus();
+        }));
+      }
       note.tabIndex = -1;
       note.focus();
     });
     choices.append(btn);
   });
+  if (counter) area.append(strong(second ? '情境二' : '情境一'));
   area.append(facts, choices);
   note.textContent = '请根据现有事实先做判断，再查看参考依据。';
 }
@@ -254,7 +262,9 @@ const disposers = new WeakMap();
 export function mount(root, lab) {
   const {kind, unit, question} = lab;
   if (lab.v !== 2 || !Object.hasOwn(registry, kind) ||
-      JSON.stringify(compute(kind, lab.data)) !== JSON.stringify(lab.expected)) {
+      JSON.stringify(compute(kind, lab.data)) !== JSON.stringify(lab.expected) ||
+      (lab.counter && (kind !== 'decision' ||
+        compute('decision', {...lab.counter, options:lab.data.options}) !== lab.counter.expected))) {
     throw new Error('声明或预期结果无效');
   }
   const area = div('gl-area');
@@ -264,7 +274,7 @@ export function mount(root, lab) {
     disposers.get(root)?.();
     area.replaceChildren();
     note.removeAttribute('tabindex');
-    const dispose = registry[kind](structuredClone(lab.data), area, note);
+    const dispose = registry[kind](structuredClone(lab.data), area, note, lab.counter);
     disposers.set(root, dispose || null);
   }
   const body = div('lab-body gl-body', div('lab-heading', div('lab-unit', titles[kind] + '　' + unit),

@@ -107,6 +107,17 @@ def lab_expected(kind, data, rule):
 
 
 def validate_general(lab):
+    if "counter" in lab:
+        base = {k:v for k,v in lab.items() if k != "counter"}
+        validate_general(base)
+        alt = lab["counter"]
+        lab_require(base["kind"] == "decision" and type(alt) is dict and
+                    alt.keys() == {"facts","answer","condition","evidence","expected"})
+        changed = {**base["data"], **{k:v for k,v in alt.items() if k != "expected"}}
+        validate_general({**base, "data":changed, "expected":alt["expected"]})
+        lab_require(set(changed["facts"]) != set(base["data"]["facts"]) and
+                    all(changed[k] != base["data"][k] for k in ("answer","evidence")))
+        return lab
     lab_require(lab.keys() == {"v", "kind", "unit", "question", "data", "expected"})
     kind, data = lab["kind"], lab["data"]
     lab_require(type(data) is dict and type(lab["unit"]) is str
@@ -263,6 +274,12 @@ def inject_labs(root, engine, candidate, records):
             if lab["kind"] == "decision":
                 hint = html.escape(lab["expected"] + "。" + lab["data"]["evidence"] + lab["data"]["condition"])
                 hint = "<details><summary>查看参考判断</summary>" + hint + "</details>"
+                if "counter" in lab:
+                    def scenario(label, data):
+                        facts = "".join("<li>" + html.escape(f) + "</li>" for f in data["facts"])
+                        answer = html.escape(data["expected"] + "。" + data["evidence"] + data["condition"])
+                        return f"<p>{label}</p><ul>{facts}</ul><details><summary>查看参考判断</summary>{answer}</details>"
+                    hint = html.escape(lab["question"]) + scenario("情境一", dict(lab["data"], expected=lab["expected"])) + scenario("情境二", lab["counter"])
             block = (f' \n<section id="lab-{anchor}" data-museum-lab="{payload}">'
                      f'{hint}</section>')
             doc = doc[:pos] + block + doc[pos:]

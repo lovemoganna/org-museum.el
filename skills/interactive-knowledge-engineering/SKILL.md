@@ -19,6 +19,7 @@ description: 扫描 Org Museum 全库并筛选教学候选，设计 V2 变量、
 python -X utf8 skills/interactive-knowledge-engineering/lessons.py scan ../org-notes
 python -X utf8 skills/interactive-knowledge-engineering/lessons.py scan ../org-notes --json
 python -X utf8 skills/interactive-knowledge-engineering/lessons.py draft lesson.json
+python -X utf8 skills/interactive-knowledge-engineering/lessons.py draft decision.json --paired
 ```
 
 对照原章抽取对象、变量、约束和待预测的结果，将下列结构保存为 UTF-8 JSON。只接受有证据支撑的对照操作。所有标签和问题限 100 个可打印字符，禁用尖括号。
@@ -54,6 +55,10 @@ draft 输出两条经过发布器验证的替代声明。第一条为基准，�
 
 A 是唯一的 USDC 账户。余额 50 等于本组均值。把余额改为 100，仍然没有账户超过均值。
 ```
+
+## 同一题切换证据
+
+仅决策题支持 `--paired`。优先只改一项事实，保持问题、选项及其他条件相同。输出一条含 counter 的声明，基准与反例都必须通过发布器校验。先在两种情境下分别作答，再切回原情境并重置，确认未提前泄露第二题答案。禁用脚本时两组事实和参考判断应可独立阅读。没有证据支持判断改变时保留单题。
 
 ## 验收
 

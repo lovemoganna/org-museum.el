@@ -14,23 +14,34 @@ const words = new Set(('SELECT DISTINCT ALL AS FROM WHERE AND OR NOT NULL IS IN 
   'ORDER_ID TAG_ID AVG_BALANCE ABOVE GROUPED TOTAL RN R DR O T A B S X Y').split(' '));
 
 function checked(query) {
-  const sql = query.trim().replace(/;$/, '');
+  const sql = query.trimEnd().replace(/;$/, '');
+  if (sql.trimStart().length > 3000) throw Error('查询不能超过 3000 个字符。');
+  // Keep newlines, including leading blank lines, aligned with the textarea.
   const core = sql.replace(/'[A-Za-z0-9 _-]{0,32}'/g, '0');
-  if (sql.length > 3000 || !/^select\b/i.test(core) ||
-      /[^\w\s.,()=<>!+*/%-]|--|\/\*/.test(core) ||
-      (core.match(/\bselect\b/gi) || []).length > 4)
-    throw Error('仅支持单条 SELECT，不能包含注释或其他语句。');
-  for (const [word] of core.matchAll(/[a-z_]\w*/gi))
-    if (!words.has(word.toUpperCase())) throw Error('实验不支持该名称或函数：' + word);
+  function fail(message, index) {
+    const line = core.slice(0, index).split(/\r\n?|\n/).length;
+    throw Object.assign(Error(message), {line});
+  }
+  if (!/^\s*select\b/i.test(core)) fail('请用 SELECT 开始查询。', Math.max(0, core.search(/\S/)));
+  const invalid = core.search(/[^\w\s.,()=<>!+*/%-]|--|\/\*/);
+  if (invalid >= 0) fail('仅支持单条 SELECT，不能包含注释或其他语句。', invalid);
+  if ((core.match(/\bselect\b/gi) || []).length > 4) throw Error('查询最多可包含 4 个 SELECT。');
+  for (const match of core.matchAll(/[a-z_]\w*/gi))
+    if (!words.has(match[0].toUpperCase())) fail('实验不支持该名称或函数：' + match[0], match.index);
   return sql;
 }
 
-self.onmessage = async ({data:{sql,data}}) => {
+let engine;
+self.onmessage = async ({data:{prepare,sql,data}}) => {
+  if (!engine) {
+    try { engine = await initSqlJs(); }
+    catch { self.postMessage({error:'SQLite 初始化失败，请重新加载页面。'}); return; }
+  }
+  if (prepare) { self.postMessage({ready:true}); return; }
   let db, stmt;
   try {
     const query = checked(sql);
-    const SQL = await initSqlJs();
-    db = new SQL.Database();
+    db = new engine.Database();
     for (const [name, schema] of Object.entries(schemas)) {
       if (!Object.hasOwn(data, name)) continue;
       db.run('CREATE TABLE ' + name + '(' + schema + ')');
@@ -50,7 +61,9 @@ self.onmessage = async ({data:{sql,data}}) => {
     }
     self.postMessage({columns, rows});
   } catch (error) {
-    self.postMessage({error:String(error.message || error)});
+    const message = {error:String(error.message || error)};
+    if (error.line) message.line = error.line;
+    self.postMessage(message);
   } finally {
     stmt?.free();
     db?.close();

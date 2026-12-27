@@ -111,13 +111,23 @@ def check_sql(page, site, notes):
             assert mirror.text_content() == other.input_value()
             run.press('Enter')
             expect(feedback).to_contain_text('A 与 B 的列名、行序和值相同', timeout=12000)
+            expect(root.locator('.lab-diff')).to_have_count(0)
+            other.fill("SELECT id,\n  wrong_field\nFROM scores")
+            other.press('Control+Enter')
+            expect(feedback).to_contain_text('B · 第 2 行', timeout=12000)
+            expect(root.locator('.lab-line-error')).to_have_attribute('data-line', '2')
+            other.press('Control+Home')
+            expect(root.locator('.lab-editor').last.locator('.lab-current')).to_have_attribute('data-line', '1')
             other.fill('SELECT id FROM scores ORDER BY id')
+            expect(root.locator('.lab-line-error')).to_have_count(0)
             expect(mirror).to_have_text(other.input_value())
             expect(root.locator('.lab-actual table')).to_have_count(0)
             run.press('Enter')
             expect(feedback).to_contain_text('A 与 B 的结果不同', timeout=12000)
             expect(root.locator('.lab-actual table')).to_have_count(2)
             expect(root.locator('.lab-actual').last).to_contain_text('B · SQLite 实际结果')
+            expect(root.locator('.lab-actual').first.locator('th.lab-diff')).to_have_count(4)
+            expect(root.locator('.lab-actual').last.locator('th.lab-diff')).to_have_count(0)
             other.fill("-- <img src=x>\n" + "SELECT '中文', 10 FROM scores ORDER BY id\n" * 24)
             expect(mirror.locator('img')).to_have_count(0)
             assert mirror.text_content() == other.input_value()
@@ -129,6 +139,55 @@ def check_sql(page, site, notes):
                        input.scrollHeight === mirror.scrollHeight;
             }""", timeout=5000)
         print('PASS', unit, 'SQLite', flush=True)
+
+
+def check_transfer(page, site, notes):
+    for slug, unit in [('name-screening', 'screening-case-01'),
+                       ('customer-identification-program', 'cip-workflow'),
+                       ('aml-due-diligence', 'aml-case-02')]:
+        href, = [n['href'] for n in notes if '/' + slug + '/' in n['href']]
+        page.goto(urljoin(site, href) + '#lab-' + unit, wait_until='domcontentloaded')
+        root = page.locator('#lab-' + unit)
+        area = root.locator('.gl-area')
+        note = root.locator('.lab-note')
+        expect(area).to_be_visible()
+        assert page.locator('.article-container').evaluate('e=>e.clientWidth') == 980
+        if slug == 'name-screening':
+            expect(note).not_to_contain_text('参考判断')
+            area.get_by_text('已排除同一人', exact=True).click()
+            expect(note).to_contain_text('与参考判断一致')
+            note.get_by_role('button').click()
+            expect(area).to_contain_text('尚未核实')
+            expect(note).not_to_contain_text('参考判断')
+            area.get_by_text('仍无法确认或排除', exact=True).click()
+            expect(note).to_contain_text('与参考判断一致')
+            note.get_by_role('button').click()
+            expect(area).to_contain_text('情境一')
+            reader = page.context.browser.new_page(java_script_enabled=False)
+            reader.goto(page.url, wait_until='domcontentloaded')
+            answers = reader.locator('#lab-' + unit + ' details')
+            expect(answers).to_have_count(2)
+            for index, answer in enumerate(['已排除同一人', '仍无法确认或排除']):
+                answers.nth(index).locator('summary').click()
+                expect(answers.nth(index)).to_contain_text(answer)
+            reader.close()
+        elif slug == 'customer-identification-program':
+            step = area.get_by_role('button', name='下一步')
+            step.click()
+            expect(note).to_contain_text('1 / 4')
+            expect(step).to_be_disabled()
+            area.locator('input[type=checkbox]').nth(1).check()
+            for _ in range(3):
+                step.click()
+            expect(note).to_contain_text('4 / 4')
+        else:
+            expect(note).to_contain_text('符合约束')
+            area.locator('input[type=checkbox]').check()
+            expect(note).to_contain_text('A 超过')
+            area.locator('input[type=checkbox]').uncheck()
+            expect(note).to_contain_text('符合约束')
+        root.get_by_role('button', name='重置').click()
+        print('PASS', unit, flush=True)
 
 
 def test_pages(page, site):
@@ -172,7 +231,10 @@ def test_pages(page, site):
         if dims[0] != dims[1] or dims[2] > 320:
             raise AssertionError((unit, 'overflow', dims))
         print('PASS', unit, kind, 'desktop', width, 'narrow', dims, flush=True)
+    page.set_viewport_size({'width': 1440, 'height': 900})
     check_sql(page, site, notes)
+    if any('/name-screening/' in n['href'] for n in notes):
+        check_transfer(page, site, notes)
 
 
 if __name__ == '__main__':

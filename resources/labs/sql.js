@@ -1,16 +1,34 @@
 // A fresh worker owns one query and one disposable database.
-export function execute(sql, data) {
+export function execute(sql, data, onReady) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./worker.js', import.meta.url));
-    const timer = setTimeout(() => finish({error:'执行超过 5 秒，请简化查询。'}), 5000);
+    const worker = new Worker(new URL('./worker.js?startup=1', import.meta.url));
+    let running = false, done = false;
+    let timer = setTimeout(() => finish({error:'SQLite 加载超过 60 秒，请检查网络后重试。'}), 60000);
     function finish(result) {
+      if (done) return;
+      done = true;
       clearTimeout(timer);
       worker.terminate();
-      if (result.error) reject(new Error(result.error));
-      else resolve(result);
+      if (result.error) {
+        const error = new Error(result.error);
+        if (Number.isInteger(result.line) && result.line > 0) error.line = result.line;
+        reject(error);
+      } else resolve(result);
     }
-    worker.onmessage = event => finish(event.data);
-    worker.onerror = () => finish({error:'SQLite 加载失败，请检查本地资源。'});
-    worker.postMessage({sql, data});
+    worker.onmessage = event => {
+      if (done) return;
+      if (!event.data.ready) return finish(event.data);
+      if (running) return;
+      running = true;
+      clearTimeout(timer);
+      timer = setTimeout(() => finish({error:'执行超过 5 秒，请简化查询。'}), 5000);
+      try {
+        onReady?.();
+        worker.postMessage({sql, data});
+      } catch (error) { finish({error:String(error.message || error)}); }
+    };
+    worker.onerror = () => finish({error:running ? 'SQLite 执行失败，请重试。' : 'SQLite 加载失败，请检查网络后重试。'});
+    // Don't send the query until the WASM runtime has finished initializing.
+    worker.postMessage({prepare:true});
   });
 }
