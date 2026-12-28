@@ -3,6 +3,14 @@
 .gl-compare summary { cursor: pointer; color: var(--museum-accent); }
 .gl-compare > div:has(strong) { margin-top: .7rem; }
 .gl-amounts { max-width: 38rem; }
+.gl-data-grid, .gl-samples { display: grid; gap: 1.5rem; align-items: start; }
+.gl-samples, .gl-result { min-width: 0; overflow: auto; }
+.gl-result { max-height: 26rem; }
+#content .gl-body .gl-samples input[type=text] { text-align: left; }
+#content .gl-body .gl-samples .gl-toggle { flex-wrap: nowrap; }
+@container lab (min-width: 760px) {
+  .gl-data-grid:not(.gl-join-grid), .gl-join-grid .gl-samples { grid-template-columns: 1.15fr 1fr; }
+}
 .gl-ranking { max-width: 48rem; overflow-x: auto; }
 .gl-ranking .gl-amount { min-width: 34rem; grid-template-columns: 4rem minmax(6rem,9rem) 5rem 1fr 1fr 1.5fr; }
 .gl-ranking strong { font-variant-numeric: tabular-nums; }

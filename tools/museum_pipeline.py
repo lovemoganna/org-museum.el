@@ -123,6 +123,25 @@ def table_result(kind, values):
     return [sum(numbers), len(numbers)]
 
 
+def relational_result(kind, data):
+    if kind == "condition":
+        return [None if v is None else v >= data["threshold"] for v in data["values"]]
+    if kind == "group":
+        groups = {}
+        for key, value in data["rows"]:
+            values = groups.setdefault(key, [])
+            if value is not None:
+                values.append(value)
+        return [[key, len(values), sum(values) if values else None]
+                for key, values in groups.items()]
+    result = []
+    for i, (key, amount) in enumerate(data["rows"], 1):
+        hits = [j for j, (other, _) in enumerate(data["right"], 1)
+                if key is not None and key == other]
+        result.extend([i, j, amount] for j in hits or [None])
+    return result
+
+
 def validate_general(lab):
     """Return the full runtime payload, expanding only redundant decision fields."""
     if "counter" in lab:
@@ -185,6 +204,23 @@ def validate_general(lab):
         accounts = sorted(devices)
         expected = [[a,b] for i,a in enumerate(accounts) for b in accounts[i+1:]
                     if devices[a] & devices[b]]
+    elif kind in ("group", "matching", "condition"):
+        def number(x):
+            return type(x) is int and abs(x) <= 1000000
+
+        if kind == "condition":
+            lab_require(data.keys() == {"values", "threshold"} and number(data["threshold"]))
+            lab_require(all(x is None or number(x) for x in items("values", 1, 16)))
+        else:
+            lab_require(data.keys() == ({"rows", "right"} if kind == "matching" else {"rows"}))
+            for side in data:
+                for key, value in items(side, 1, 16, 2):
+                    lab_require(key is None or len(label(key)) <= 32)
+                    if side == "right":
+                        lab_require(len(label(value)) <= 32)
+                    else:
+                        lab_require(value is None or number(value))
+        expected = relational_result(kind, data)
     elif kind in ("average", "summary", "ranking"):
         lab_require(data.keys() == {"values"})
         values = [x for x in items("values", 2, 16) if x is not None]
@@ -352,7 +388,19 @@ def inject_labs(root, engine, candidate, records):
                 pos = start + end.start() + len('</p>')
             payload = html.escape(json.dumps(lab, ensure_ascii=False, allow_nan=False), quote=True)
             hint = '启用脚本可修改输入并运行 SQL。' if lab['v'] == 1 else '启用脚本可操作本节实验。'
-            if table and lab["kind"] == "summary":
+            if table and lab["kind"] == "group":
+                hint = html.escape("；".join(
+                    f"{key or 'NULL'}：非空 {count}，合计 {total if count else 'NULL'}，"
+                    f"均值 {str(total) + ' ÷ ' + str(count) if count else 'NULL'}"
+                    for key, count, total in lab["expected"]))
+            elif table and lab["kind"] == "matching":
+                amounts = [amount for _, _, amount in lab["expected"] if amount is not None]
+                hint = (f"LEFT JOIN 输出 {len(lab['expected'])} 行，金额合计 "
+                        f"{sum(amounts) if amounts else 'NULL'}。NULL 键不匹配。")
+            elif table and lab["kind"] == "condition":
+                results = ["未知" if x is None else "满足" if x else "不满足" for x in lab["expected"]]
+                hint = f"按 ≥ {lab['data']['threshold']} 逐行判断：" + "，".join(results)
+            elif table and lab["kind"] == "summary":
                 hint = " · ".join(f"{label} {v if v is not None else 'NULL'}"
                                   for label, v in zip(("非空行数","合计","最小值","最大值"),lab["expected"]))
             elif table and lab["kind"] == "ranking":
@@ -407,25 +455,75 @@ def interactive_table(lines, index, value, unit):
     """Only literal Org table cells. No Babel evaluation or inferred formulas."""
     def fail(reason):
         raise Invalid(f"第 {index+1} 行 MUSEUM_INTERACTIVE：{reason}")
-    kind, *target = value.split(maxsplit=1)
-    kind = {"average":"average", "summary":"summary", "rank":"ranking"}.get(kind.lower())
+    def read_table(start, minimum):
+        rows = []
+        end = start
+        while end < len(lines) and lines[end].strip().startswith("|"):
+            line = lines[end].strip()
+            end += 1
+            if re.fullmatch(r"\|[-+]+\|", line):
+                continue
+            if not line.endswith("|"):
+                fail("表格每行需要以 | 结尾")
+            rows.append([cell.strip() for cell in line[1:-1].split("|")])
+        if not minimum + 1 <= len(rows) <= 17:
+            fail(f"请紧接含表头和 {minimum}–16 行数据的 Org 表格")
+        fields, *data = rows
+        if any(len(row) != len(fields) for row in data):
+            fail("表格列数不一致")
+        return fields, data, end
+
+    def literal(cell, n):
+        if cell.upper() == "NULL":
+            return None
+        if re.fullmatch(r"[+-]?[0-9]{1,7}", cell) and abs(int(cell)) <= 1000000:
+            return int(cell)
+        fail(f"数据第 {n} 行须为 ±1000000 内整数或 NULL")
+
+    def pairs(fields, rows, right=False):
+        if (len(fields) != 2 or len(set(fields)) != 2 or
+                any(not name or len(name) > 48 or name != " ".join(name.split())
+                    or not name.isprintable() or re.search("[<>]", name) for name in fields)):
+            fail("需要两列，首列是键，表头不得重复")
+        result = []
+        for n, (key, cell) in enumerate(rows, 1):
+            for text in ([key, cell] if right else [key]):
+                if (not text or len(text) > 32 or text != " ".join(text.split())
+                        or not text.isprintable() or re.search("[<>]", text)):
+                    fail(f"第 {n} 行键或标签需为 1–32 个普通字符")
+            result.append([None if key.upper() == "NULL" else key, cell if right else literal(cell,n)])
+        return result
+
+    operation, *target = value.split(maxsplit=1)
+    kind = {"average":"average", "summary":"summary", "rank":"ranking",
+            "group":"group", "join":"matching", "condition":"condition"}.get(operation.lower())
     if not kind:
-        fail("仅支持 average、summary、rank")
-    rows = []
-    for i in range(index+1, len(lines)):
-        line = lines[i].strip()
-        if not line.startswith("|"):
-            break
-        if re.fullmatch(r"\|[-+]+\|", line):
-            continue
-        if not line.endswith("|"):
-            fail("表格每行需要以 | 结尾")
-        rows.append([cell.strip() for cell in line[1:-1].split("|")])
-    if not 3 <= len(rows) <= 17:
-        fail("请紧接一张含表头和 2–16 行数据的 Org 表格")
-    fields, *data = rows
-    if any(len(row) != len(fields) for row in data):
-        fail("表格列数不一致")
+        fail("仅支持 average、summary、rank、group、join、condition")
+    fields, data, end = read_table(index+1, 1 if kind in ("group","matching","condition") else 2)
+    if kind in ("group","matching"):
+        if target:
+            fail("按表格前后两列读取，无需额外参数")
+        model = {"rows": pairs(fields, data)}
+        marker = index
+        question = "调整分组或数值，观察各组的计数、合计和均值。"
+        if kind == "matching":
+            if end == len(lines) or lines[end].strip():
+                fail("左表后空一行，再填写右表（键、标签）")
+            while end < len(lines) and not lines[end].strip():
+                end += 1
+            marker = end - 1
+            names, rows, _ = read_table(end, 1)
+            model["right"] = pairs(names, rows, True)
+            question = "同一个键匹配多行时，金额为什么会重复累计？"
+        return validate_general(dict(v=2, kind=kind, unit=unit, question=question, data=model,
+                                     expected=relational_result(kind,model))), marker
+    if kind == "condition":
+        if not target:
+            fail("请指定整数阈值，例如 condition 60 成绩")
+        raw, *target = target[0].split(maxsplit=1)
+        if not re.fullmatch(r"[+-]?[0-9]{1,7}", raw) or abs(int(raw)) > 1000000:
+            fail("阈值须为 ±1000000 内的整数")
+        threshold = int(raw)
     if target:
         if fields.count(target[0]) != 1:
             fail("找不到唯一的指定列，请核对表头")
@@ -437,20 +535,17 @@ def interactive_table(lines, index, value, unit):
     name = fields[column]
     if not name or len(name) > 48 or re.fullmatch(r"[+-]?\d+|NULL", name, re.I):
         fail("请提供文字表头")
-    values = []
-    for n, row in enumerate(data, 1):
-        cell = row[column]
-        if cell.upper() == "NULL":
-            values.append(None)
-        elif re.fullmatch(r"[+-]?[0-9]{1,7}", cell) and abs(int(cell)) <= 1000000:
-            values.append(int(cell))
-        else:
-            fail(f"数据第 {n} 行须为 ±1000000 内整数或 NULL")
+    values = [literal(row[column], n) for n,row in enumerate(data,1)]
+    if kind == "condition":
+        model = dict(values=values, threshold=threshold)
+        return validate_general(dict(v=2, kind=kind, unit=unit, data=model,
+            question=f"「{name}」恰好等于阈值时，判断会怎样改变？",
+            expected=relational_result(kind, model))), index
     question = {"average":"改变「{}」的值，平均值和分母会怎样变化？",
                 "summary":"把「{}」中的一个值换成 NULL，哪些统计量会改变？",
                 "ranking":"让两行「{}」相同，下一名会跳号吗？"}[kind]
     return validate_general(dict(v=2, kind=kind, unit=unit,
-        question=question.format(name), data=dict(values=values), expected=table_result(kind, values)))
+        question=question.format(name), data=dict(values=values), expected=table_result(kind, values))), index
 
 
 def metadata(text: str):
@@ -513,8 +608,9 @@ def metadata(text: str):
                 unit = prefix + str(1 + sum(k.startswith(prefix) for k in tables))
                 labs = headers.setdefault("_labs", [])
                 lab_require(all(lab_anchor(x) != unit for x in labs))
-                labs.append(interactive_table(lines, index, value, unit))
-                tables[unit] = index
+                lab, marker = interactive_table(lines, index, value, unit)
+                labs.append(lab)
+                tables[unit] = marker
                 continue
             if key == "MUSEUM_LAB":
                 lab = parse_lab(value)
@@ -778,7 +874,7 @@ def build(root: Path, engine: Path, output: Path, emacs: str):
                 for unit, index in metadata(text).get("_tables", {}).items():
                     # Only mark the isolated export copy. The original table remains readable.
                     indent = re.match(r"[ \t]*", lines[index])[0]
-                    lines[index] = f"{indent}#+ATTR_HTML: :class {unit}\n"
+                    lines[index] = ("\n" if not lines[index].strip() else "") + f"{indent}#+ATTR_HTML: :class {unit}\n"
                 path.write_text("".join(lines), "utf-8")
             try:
                 timestamp = int(git(root, "log", "-1", "--format=%ct", "--", rel))

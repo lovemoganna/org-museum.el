@@ -64,3 +64,51 @@
       (should-error (org-museum-average) :type 'user-error)
       (org-museum-interactive)
       (should (string-prefix-p "| 成绩 |" (buffer-string))))))
+(ert-deftest museum-table-explicit-examples ()
+  (dolist (entry '(("group" . "CNY：2 行，非空 2，合计 300，均值 150.00；USD：1 行，非空 1，合计 50，均值 50.00")
+                   ("join" . "LEFT JOIN：4 行，未匹配 2 行，额外匹配 1 行，合计 220")
+                   ("condition" . "成绩 >= 60：假，真，未知")))
+    (with-temp-buffer
+      (org-mode)
+      (org-museum-interactive (car entry))
+      (let ((before (buffer-string)))
+        (save-excursion
+          (goto-char 1)
+          (should (equal (org-museum--interactive-preview) (cdr entry))))
+        (should (equal before (buffer-string)))
+        (org-museum-interactive)
+        (should (string-prefix-p "|" (buffer-string)))
+        (org-museum-interactive (car entry))
+        (should (equal before (buffer-string)))))))
+(ert-deftest museum-table-null-and-condition-boundaries ()
+  (dolist (entry '(("group\n|键|数|\n|null|NULL|\n|NULL|NULL|" . "NULL：2 行，非空 0，合计 NULL，均值 NULL")
+                   ("join\n|键|值|\n|null|0|\n\n|键|名|\n|NULL|A|" . "LEFT JOIN：1 行，未匹配 1 行，额外匹配 0 行，合计 0")
+                   ("condition -2 成绩\n|姓名|成绩|\n|甲|-2|\n|乙|-3|" . "成绩 >= -2：真，假")
+                   ("condition 0\n|值|\n|0|" . "值 >= 0：真")))
+    (with-temp-buffer
+      (org-mode)
+      (insert "#+MUSEUM_INTERACTIVE: " (car entry))
+      (goto-char 1)
+      (should (equal (org-museum--interactive-preview) (cdr entry))))))
+(ert-deftest museum-table-invalid-pair-and-threshold ()
+  (dolist (text '("join\n|键|值|\n|A|1|"
+                  "join\n|键|值|\n|A|1|\n\n|键|标签|\n|A|a  b|"
+                  "group\n|键|值|\n|<x>|2|"
+                  "group\n|键|键|\n|A|2|"
+                  "group\n|键|值|\n|A|x|"
+                  "group extra\n|键|值|\n|A|2|"
+                  "condition\n|值|\n|1|"
+                  "condition NULL\n|值|\n|1|"
+                  "condition 1000001\n|值|\n|1|"))
+    (with-temp-buffer
+      (org-mode)
+      (insert "#+MUSEUM_INTERACTIVE: " text)
+      (goto-char 1)
+      (should-error (org-museum--interactive-preview) :type 'user-error))))
+(ert-deftest museum-condition-selects-current-column ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "|姓名|成绩|\n|甲|90|")
+    (search-backward "90")
+    (org-museum-interactive "condition")
+    (should (string-prefix-p "#+MUSEUM_INTERACTIVE: condition 60 成绩\n" (buffer-string)))))

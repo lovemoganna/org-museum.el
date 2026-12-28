@@ -118,6 +118,7 @@ function practice(host, entry) {
 }
 
 const types = {rank:'窗口排名',ranking:'并列排名',summary:'列统计',join:'连接与金额',mean:'同币种均值',variable:'变量实验',
+  group:'分组统计',matching:'连接推演 JOIN',condition:'条件判断',
   process:'过程推演',decision:'判断练习',relation:'关系探索',shared:'共享设备',balance:'余额核对',average:'均值实验'};
 const sessions = new Map();
 let catalog;

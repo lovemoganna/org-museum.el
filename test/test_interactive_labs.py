@@ -39,3 +39,23 @@ class InteractiveTables(unittest.TestCase):
         labs = m.metadata(text+"\n"+self.tag+self.table)["_labs"]
         self.assertEqual(labs[0]["expected"],[[3,3,2],[1,1,1],None,[2,1,1],[4,3,2]])
         self.assertEqual(labs[1]["unit"], "table-average-1")
+
+    def test_group_nulls_and_zero(self):
+        lab=m.metadata("#+MUSEUM_INTERACTIVE: group\n|类|值|\n|A|NULL|\n|NULL|0|\n|null|-5|")["_labs"][0]
+        self.assertEqual(lab["expected"],[["A",0,None],[None,2,-5]])
+
+    def test_left_join_duplicate_and_missing(self):
+        src="#+MUSEUM_INTERACTIVE: join\n|键|值|\n|A|80|\n|B|40|\n|NULL|20|"
+        right="|键|名|\n|A|甲|\n|A|乙|\n|NULL|丙|"
+        result=m.metadata(src+"\n\n"+right)["_labs"][0]
+        self.assertEqual(result["expected"],[[1,1,80],[1,2,80],[2,None,40],[3,None,20]])
+        for bad in [src,src+"\n"+right,src+"\n\n文字\n"+right,src+"\n\n|键|键|\n|A|甲|"]:
+            with self.assertRaises(m.Invalid):
+                m.metadata(bad)
+
+    def test_threshold_equal_zero_unknown(self):
+        src="#+MUSEUM_INTERACTIVE: condition 0 分数\n|姓名|分数|\n|甲|-1|\n|乙|0|\n|丙|NULL|"
+        self.assertEqual(m.metadata(src)["_labs"][0]["expected"],[False,True,None])
+        for bad in ["", "1.5", "1000001","(+ 1 2)"]:
+            with self.assertRaises(m.Invalid):
+                m.metadata(src.replace("0 分数", bad+" 分数"))

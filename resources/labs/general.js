@@ -3,6 +3,9 @@ const titles = {
   average: 'SQL 均值推演',
   summary: '列统计',
   ranking: '并列排名',
+  group: '分组统计',
+  matching: '连接推演',
+  condition: '条件判断',
   balance: '余额核对',
   shared: '共享设备',
   variable: '变量实验',
@@ -36,6 +39,28 @@ function outgoing({edges}) {
 
 export function compute(kind, data) {
   switch (kind) {
+    case 'group': {
+      const groups = new Map();
+      for (const [key, value] of data.rows) {
+        if (!groups.has(key)) groups.set(key, [key, 0, null]);
+        if (value === null) continue;
+        const group = groups.get(key);
+        group[1]++;
+        group[2] = (group[2] ?? 0) + value;
+      }
+      return [...groups.values()];
+    }
+    case 'matching':
+      return data.rows.flatMap(([key, value], i) => {
+        const matches = [];
+        data.right.forEach(([other], j) => {
+          if (key !== null && key === other) matches.push([i+1, j+1, value]);
+        });
+        return matches.length || data.inner ? matches : [[i+1, null, value]];
+      });
+    case 'condition':
+      return data.values.map(x => x === null ? null :
+        (data.strict ? x > data.threshold : x >= data.threshold));
     case 'summary': {
       const nums = data.values.filter(x => x !== null);
       return nums.length ? [nums.length, nums.reduce((a,b) => a+b,0), Math.min(...nums), Math.max(...nums)]
@@ -110,6 +135,105 @@ function integerInput(label, value, change) {
   field.setAttribute('aria-label', label);
   field.oninput = () => change(field.valueAsNumber);
   return field;
+}
+
+function labTable(caption, headers, rows) {
+  const row = (items, tag) => create('tr', '', ...items.map(x => create(tag, '', x ?? 'NULL')));
+  const table = create('table', '', create('caption', '', caption),
+    create('thead', '', row(headers, 'th')), create('tbody', '', ...rows.map(r => row(r, 'td'))));
+  // The article copy toolbar counts headers and omits editable input values.
+  table.dataset.museumTableCopy = '1';
+  return table;
+}
+
+function tableLab(kind, data, area, note) {
+  const result = div('gl-result');
+  const inputs = div('gl-samples');
+  function chooser(label, choices, update) {
+    const select = create('select', '', ...choices.map(([text, value]) => new Option(text, value)));
+    select.onchange = () => { update(select.value); render(); };
+    return create('label', 'gl-actions', label, select);
+  }
+  function keyInput(label, row) {
+    const field = create('input');
+    Object.assign(field, {type:'text', required:true, maxLength:32, value:row[0] ?? 'NULL'});
+    field.setAttribute('aria-label', label);
+    field.oninput = () => {
+      const key = field.value.trim();
+      field.setCustomValidity(key ? '' : '请输入键或 NULL');
+      row[0] = key.toUpperCase() === 'NULL' ? null : key;
+      render();
+    };
+    return field;
+  }
+  function amount(i, row, index) {
+    const label = '第 ' + (i+1) + ' 行数值';
+    const field = integerInput(label, row[index] ?? 0, value => {row[index] = value; render();});
+    field.disabled = row[index] === null;
+    const nullable = toggle('NULL', field.disabled, checked => {
+      field.disabled = checked;
+      row[index] = checked ? null : field.valueAsNumber;
+      render();
+    });
+    nullable.querySelector('input').setAttribute('aria-label', label + '设为 NULL');
+    return [field, nullable];
+  }
+  if (kind === 'condition') {
+    area.append(div('gl-actions', chooser('比较规则', [['≥ 大于等于','>='],['> 大于','>']],
+      value => {data.strict = value === '>';}),
+      create('label','gl-actions','阈值',integerInput('阈值',data.threshold,
+        n => {data.threshold = n; render();}))));
+    inputs.append(labTable('输入值', ['原行','数值','空值'],
+      data.values.map((_,i) => [i+1,...amount(i,data.values,i)])));
+  } else {
+    const join = kind === 'matching';
+    inputs.append(labTable(join ? '左表' : '输入记录', ['原行',join ? '连接键' : '分组键','数值','空值'],
+      data.rows.map((row,i) => [i+1,keyInput((join ? '左表' : '分组') + '第 ' + (i+1) + ' 行键',row),...amount(i,row,1)])));
+    if (join) {
+      area.append(chooser('连接方式', [['LEFT JOIN','LEFT'],['INNER JOIN','INNER']],
+        value => {data.inner = value === 'INNER';}));
+      inputs.append(labTable('右表', ['原行','连接键','标签'],
+        data.right.map((row,i) => [i+1,keyInput('右表第 ' + (i+1) + ' 行键',row),row[1]])));
+    }
+  }
+  const grid = div('gl-data-grid', inputs, result);
+  if (kind === 'matching') grid.classList.add('gl-join-grid');
+  area.append(grid);
+  function render() {
+    const bad = area.querySelector(':invalid');
+    if (bad) {
+      result.replaceChildren();
+      note.textContent = bad.getAttribute('aria-label') +
+        (bad.type === 'text' ? '不能为空，请输入键或 NULL。' : '须为 ±1000000 内的整数。');
+      return;
+    }
+    const rows = compute(kind, data);
+    if (kind === 'group') {
+      result.replaceChildren(labTable('各组结果', ['分组键','非空数','合计','均值'],
+        rows.map(([key,n,sum]) => [key,n,sum,n ? Number((sum/n).toFixed(2)) : null])));
+      note.textContent = data.rows.length + ' 行分成 ' + rows.length +
+        ' 组。相同键归为一组，NULL 键也归为一组。空值不参与计算，均值最多保留两位小数。';
+    } else if (kind === 'matching') {
+      const sum = list => list.reduce((n,v) => v === null ? n : (n ?? 0) + v, null) ?? 'NULL';
+      result.replaceChildren(labTable('连接结果', ['左表行','右表行','标签','数值'],
+        rows.map(([i,j,value]) => [i,j,j === null ? null : data.right[j-1][1],value])));
+      const matched = rows.filter(row => row[1] !== null);
+      const unique = new Set(matched.map(row => row[0])).size;
+      note.replaceChildren(strong('结果 ' + rows.length + ' 行，合计 ' + sum(rows.map(row => row[2]))),
+        '（左表合计 ' + sum(data.rows.map(row => row[1])) + '）。左表未匹配 ' + (data.rows.length-unique) +
+        ' 行，' + (data.inner ? '不保留' : '保留并补 NULL') + '。重复匹配额外展开 ' +
+        (matched.length-unique) + ' 行。键填 NULL 时不匹配。');
+    } else {
+      const yes = rows.filter(x => x === true).length;
+      const unknown = rows.filter(x => x === null).length;
+      result.replaceChildren(labTable('判断结果', ['原行','条件','判断'],
+        rows.map((pass,i) => [i+1, (data.values[i] ?? 'NULL') + (data.strict ? ' > ' : ' ≥ ') +
+          data.threshold, pass === null ? '未知' : pass ? '满足' : '不满足'])));
+      note.textContent = '满足 ' + yes + ' 行，不满足 ' + (rows.length-yes-unknown) +
+        ' 行，未知 ' + unknown + ' 行。NULL 与阈值比较的结果是未知。';
+    }
+  }
+  render();
 }
 
 function numericLab(data, area, note, kind) {
@@ -450,6 +574,9 @@ function decision(data, area, note, counter, second = false) {
 }
 
 const registry = {variable, relation, shared, average:numericLab, balance:numericLab,
+  group:(data,area,note) => tableLab('group',data,area,note),
+  matching:(data,area,note) => tableLab('matching',data,area,note),
+  condition:(data,area,note) => tableLab('condition',data,area,note),
   summary:(data,area,note) => numericLab(data,area,note,'summary'),
   ranking:(data,area,note) => numericLab(data,area,note,'ranking'), process: processLab, decision};
 const disposers = new WeakMap();
