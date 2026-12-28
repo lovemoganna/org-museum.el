@@ -13,6 +13,20 @@ description: 扫描 Org Museum 全库并筛选教学候选，设计 V2 变量、
 
 ## 从任意文章筛选并起草 V2
 
+### 自动生成和复核
+
+在包含 `tools/lesson_factory.py` 的引擎仓库中运行。需要 Git、Python 3.10+、Emacs、Playwright 与 Chromium。参数为本地知识库根目录和独立的新输出目录。Windows 未将 Emacs 加入 PATH 时，用 `--emacs` 指定程序。可设置 `MUSEUM_TEST_CHROMIUM` 指向本地 Chromium。
+
+```sh
+python -X utf8 tools/lesson_factory.py plan ../org-notes output/triage
+python -X utf8 tools/lesson_factory.py run ../org-notes output/trial
+python -X utf8 tools/lesson_factory.py check ../org-notes output/trial
+```
+
+plan 只扫描和起草。run 从已提交的本地知识源创建两个独立副本，按发布器原流程导出、比对并操作网页。只读取有稳定锚点、没有现有实验的叶子小节。支持连续编号的「步骤／操作／产出」等三列表格与「判断分支：条件时，动作；条件时，动作。」格式。流程的第二步暂停是教学假设。决策题取前两个分支对照，保留全部选项。遇到历史规则、反例、并行流程、结构不清等情形转人工。其余题型仍用下面的 draft 工作流。
+
+检查 plan.json 中的来源和假设、after 目录中的预览、review.patch 和 status.json。BLOCKED 禁止采用，PLAN_ONLY 仅为候选，REVIEW_REQUIRED 表示技术检查通过但仍待内容审核。人工确认问题可迁移、反例确有教学价值并核对专业范围。在单独的 review.json 中填写 review-template.json 的 approved 与 reason，保留版本、页面、补丁和候选清单。禁止替审阅者填写同意。运行 `check ../org-notes output/trial --review review.json` 后，仅 READY_FOR_PR 可以提交评审。状态文件由本地工具写入，不是身份认证或合并授权。每次复核都重新验证版本和浏览器结果。不得把试验构建目录直接上线，也不要将临时副本或审批文件提交仓库。
+
 在引擎根执行，工具只向标准输出写结果，默认不改文章。安装目录运行时将脚本路径替换为实际位置，用 --engine 指定可信引擎根。先对照源文件复查候选，关键词只用于排序，评分不代表学习增益。法规与现实案例需要另核来源和适用范围。
 
 ```sh

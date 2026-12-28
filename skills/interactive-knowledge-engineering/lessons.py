@@ -89,12 +89,13 @@ def scan(root, pipeline):
         if rec['status'] != 'published':
             continue
         text = (root / rec['path']).read_text('utf-8-sig')
-        options = sorted(candidates(text), key=lambda x: (-x['score'], x['line']))
+        options = sorted(candidates(text), key=lambda x: (
+            not bool(NORMAL.fullmatch(x['anchor'])), -x['score'], x['line']))
         active = [s['anchor'] for s in leaves(text) if s['active']]
         best = options[0] if options else {}
         status = ('保留静态' if not options else
                   '复核规则' if NORMAL.fullmatch(best['anchor']) else '先核锚点')
-        rows.append(dict(title=rec['title'], wiki=rec['id'], path=rec['path'], active=active,
+        rows.append(dict(title=rec['title'], wiki=rec['id'], path=rec['path'], href=rec['href'], active=active,
                          score=best.get('score', 0), status=status, options=options))
     return sorted(rows, key=lambda x: (-x['score'], x['status'], x['path']))
 
@@ -104,7 +105,7 @@ def report(rows):
     yield '# 正文实验候选清单\n'
     yield f"共 {len(rows)} 篇已发布笔记。已有实验 {sum(len(r['active']) for r in rows)} 个。"
     yield '，'.join(f'{k} {v} 篇' for k, v in counts.items()) + '。\n'
-    yield ('按每篇最强的可见叶子章节信号排序。机制与可观察信号同时出现计 2 分，示例与边界词各加 1 分，'
+    yield ('每篇优先展示已有合法锚点的候选章节，再按文本信号排序。机制与可观察信号同时出现计 2 分，示例与边界词各加 1 分，'
            '至少有一项加分才列为候选。分数只衡量文本信号，未测量实际学习收益。已有实验章节不重复推荐。'
            '不匹配时保留静态，可能漏掉仅在代码或父章节出现的概念。复核后才可起草，缺少合法锚点时不得改动原 ID。\n')
     yield '|信号分|文章与源行|处理|组件及线索|可证伪的问题|已有实验|'
