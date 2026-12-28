@@ -141,9 +141,9 @@ Existing note-reforge and programming skill files were not modified.
 Resolution failures emit MUSEUM-URL-FAILED with their exact stage and cause;
 missing bindings and network failures never cause a replacement note to be made.
 
-### Emacs 控制正文平均值实验
+### Emacs 控制正文表格实验
 
-在 Org 空行运行 `M-x org-museum-average` 插入例表。在已有表格的数值列运行同一命令即可添加声明，再运行一次只移除声明，保留表格。
+在 Org 空行运行 `M-x org-museum-interactive`，选择平均值、列统计或并列排名，插入例表。在已有表格的数值列运行同一命令即可添加声明，再运行一次只移除声明，保留表格。
 在声明行按 `C-c C-c` 查看计算结果。此操作不保存、不联网、不执行源代码。
 
     #+MUSEUM_INTERACTIVE: average
@@ -153,6 +153,9 @@ missing bindings and network failures never cause a replacement note to be made.
     |  200 |
     | NULL |
 
-多列时在 average 后写唯一列名，例如 `#+MUSEUM_INTERACTIVE: average 余额`。
+支持 `average`、`summary`、`rank`。原有 `M-x org-museum-average` 仍可直接插入平均值实验。多列时在关键字后写唯一列名，例如 `#+MUSEUM_INTERACTIVE: average 余额`。
 声明紧贴表格。第一行为文字表头，正文 2–16 行，指定列允许 ±1000000 内整数或 NULL。
 NULL 不计入分母，0 计入。原有 MUSEUM_LAB 声明保持兼容。公开发布前确保 Actions 已固定到支持该关键字的引擎版本。
+
+列统计显示非空行数、合计、最小值和最大值。全空列只有计数为 0，其余显示 NULL。
+排名按原行顺序展示序号、排名和密集排名，默认降序。并列时仅序号按原行号区分，NULL 不参与排名。网页可切换升降序，Emacs 复算使用默认降序。

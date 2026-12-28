@@ -3,6 +3,12 @@
 .gl-compare summary { cursor: pointer; color: var(--museum-accent); }
 .gl-compare > div:has(strong) { margin-top: .7rem; }
 .gl-amounts { max-width: 38rem; }
+.gl-ranking { max-width: 48rem; overflow-x: auto; }
+.gl-ranking .gl-amount { min-width: 34rem; grid-template-columns: 4rem minmax(6rem,9rem) 5rem 1fr 1fr 1.5fr; }
+.gl-ranking strong { font-variant-numeric: tabular-nums; }
+.gl-rank-header { color: var(--museum-text-muted); font-size: .9rem; }
+.gl-stats { display: flex; flex-wrap: wrap; gap: 1rem 2.5rem; color: var(--lab-muted); }
+.gl-stats strong { display: block; color: var(--museum-text); font-size: 1.35rem; font-variant-numeric: tabular-nums; }
 .gl-amount {
   display: grid;
   grid-template-columns: minmax(4rem,1fr) minmax(5rem,9rem) minmax(4rem,7rem);

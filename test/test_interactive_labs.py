@@ -27,3 +27,15 @@ class InteractiveTables(unittest.TestCase):
                 m.metadata(self.tag+data)
         with self.assertRaises(m.Invalid):
             m.metadata("#+MUSEUM_INTERACTIVE: javascript"+self.table)
+
+    def test_summary_and_null_handling(self):
+        def result(rows):
+            return m.metadata("#+MUSEUM_INTERACTIVE: summary\n|金额|\n"+rows)["_labs"][0]["expected"]
+        self.assertEqual(result("|NULL|\n|NULL|"),[0,None,None,None])
+        self.assertEqual(result("|-50|\n|0|\n|NULL|\n|200|"),[3,150,-50,200])
+
+    def test_rank_ignores_null_and_keeps_tie_order(self):
+        text = "#+MUSEUM_INTERACTIVE: rank 成绩\n|姓名|成绩|\n|甲|80|\n|乙|90|\n|丙|NULL|\n|丁|90|\n|戊|80|"
+        labs = m.metadata(text+"\n"+self.tag+self.table)["_labs"]
+        self.assertEqual(labs[0]["expected"],[[3,3,2],[1,1,1],None,[2,1,1],[4,3,2]])
+        self.assertEqual(labs[1]["unit"], "table-average-1")

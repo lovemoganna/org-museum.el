@@ -109,6 +109,20 @@ def lab_expected(kind, data, rule):
     return rows
 
 
+def table_result(kind, values):
+    numbers = sorted((v for v in values if v is not None), reverse=True)
+    if kind == "ranking":
+        distinct = sorted(set(numbers), reverse=True)
+        return [None if x is None else
+                [numbers.index(x) + values[:i].count(x) + 1,
+                 numbers.index(x) + 1, distinct.index(x) + 1]
+                for i, x in enumerate(values)]
+    if kind == "summary":
+        return [len(numbers), sum(numbers) if numbers else None,
+                min(numbers, default=None), max(numbers, default=None)]
+    return [sum(numbers), len(numbers)]
+
+
 def validate_general(lab):
     """Return the full runtime payload, expanding only redundant decision fields."""
     if "counter" in lab:
@@ -171,11 +185,11 @@ def validate_general(lab):
         accounts = sorted(devices)
         expected = [[a,b] for i,a in enumerate(accounts) for b in accounts[i+1:]
                     if devices[a] & devices[b]]
-    elif kind == "average":
+    elif kind in ("average", "summary", "ranking"):
         lab_require(data.keys() == {"values"})
         values = [x for x in items("values", 2, 16) if x is not None]
         lab_require(all(type(x) is int and abs(x) <= 1000000 for x in values))
-        expected = [sum(values), len(values)]
+        expected = table_result(kind, data["values"])
     elif kind == "balance":
         lab_require(data.keys() == {"opening","closing","entries"})
         def amount(x):
@@ -338,7 +352,13 @@ def inject_labs(root, engine, candidate, records):
                 pos = start + end.start() + len('</p>')
             payload = html.escape(json.dumps(lab, ensure_ascii=False, allow_nan=False), quote=True)
             hint = '启用脚本可修改输入并运行 SQL。' if lab['v'] == 1 else '启用脚本可操作本节实验。'
-            if table:
+            if table and lab["kind"] == "summary":
+                hint = " · ".join(f"{label} {v if v is not None else 'NULL'}"
+                                  for label, v in zip(("非空行数","合计","最小值","最大值"),lab["expected"]))
+            elif table and lab["kind"] == "ranking":
+                results = ["—" if row is None else "/".join(map(str, row)) for row in lab["expected"]]
+                hint = "降序，按原行展示序号/排名/密集排名（NULL 不参与）：" + "，".join(results)
+            elif table:
                 total, count = lab["expected"]
                 formula = f"{total} ÷ {count}" if count else "NULL"
                 if count:
@@ -383,13 +403,14 @@ def install_practice(source, engine, candidate, records):
         page.write_text(page.read_text("utf-8").replace("</head>", tag + "</head>", 1), "utf-8")
 
 
-def average_table(lines, index, value, unit):
+def interactive_table(lines, index, value, unit):
     """Only literal Org table cells. No Babel evaluation or inferred formulas."""
     def fail(reason):
         raise Invalid(f"第 {index+1} 行 MUSEUM_INTERACTIVE：{reason}")
     kind, *target = value.split(maxsplit=1)
-    if kind.lower() != "average":
-        fail("仅支持 average")
+    kind = {"average":"average", "summary":"summary", "rank":"ranking"}.get(kind.lower())
+    if not kind:
+        fail("仅支持 average、summary、rank")
     rows = []
     for i in range(index+1, len(lines)):
         line = lines[i].strip()
@@ -425,10 +446,11 @@ def average_table(lines, index, value, unit):
             values.append(int(cell))
         else:
             fail(f"数据第 {n} 行须为 ±1000000 内整数或 NULL")
-    numbers = [v for v in values if v is not None]
-    return validate_general(dict(v=2, kind="average", unit=unit,
-        question=f"改变「{name}」的值，平均值和分母会怎样变化？",
-        data=dict(values=values), expected=[sum(numbers), len(numbers)]))
+    question = {"average":"改变「{}」的值，平均值和分母会怎样变化？",
+                "summary":"把「{}」中的一个值换成 NULL，哪些统计量会改变？",
+                "ranking":"让两行「{}」相同，下一名会跳号吗？"}[kind]
+    return validate_general(dict(v=2, kind=kind, unit=unit,
+        question=question.format(name), data=dict(values=values), expected=table_result(kind, values)))
 
 
 def metadata(text: str):
@@ -486,10 +508,12 @@ def metadata(text: str):
                 if not value or drawer == "properties":
                     raise Invalid(f"第 {index+1} 行：请在表格正上方填写 #+MUSEUM_INTERACTIVE: average")
                 tables = headers.setdefault("_tables", {})
-                unit = f"table-average-{len(tables)+1}"
+                operation = value.split()[0].lower()
+                prefix = f"table-{operation}-"
+                unit = prefix + str(1 + sum(k.startswith(prefix) for k in tables))
                 labs = headers.setdefault("_labs", [])
                 lab_require(all(lab_anchor(x) != unit for x in labs))
-                labs.append(average_table(lines, index, value, unit))
+                labs.append(interactive_table(lines, index, value, unit))
                 tables[unit] = index
                 continue
             if key == "MUSEUM_LAB":

@@ -117,7 +117,7 @@ function practice(host, entry) {
   start();
 }
 
-const types = {rank:'窗口排名',join:'连接与金额',mean:'同币种均值',variable:'变量实验',
+const types = {rank:'窗口排名',ranking:'并列排名',summary:'列统计',join:'连接与金额',mean:'同币种均值',variable:'变量实验',
   process:'过程推演',decision:'判断练习',relation:'关系探索',shared:'共享设备',balance:'余额核对',average:'均值实验'};
 const sessions = new Map();
 let catalog;
@@ -144,7 +144,7 @@ export async function open(tables) {
   const label = entry => {
     if (!entry.lab) return entry.title;
     const {kind,unit,question} = entry.lab;
-    const name = /^(section-|ddb-|prompt-|table-average-)/.test(unit) ? entry.title.slice(0, 28) : unit;
+    const name = /^(section-|ddb-|prompt-|table-)/.test(unit) ? entry.title.slice(0, 28) : unit;
     return name + ' · ' + (question || types[kind]);
   };
   let items = [], active;

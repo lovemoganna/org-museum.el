@@ -1,6 +1,8 @@
 // V2 registry. All rules are fixed here. Lesson data only provides values and text.
 const titles = {
   average: 'SQL 均值推演',
+  summary: '列统计',
+  ranking: '并列排名',
   balance: '余额核对',
   shared: '共享设备',
   variable: '变量实验',
@@ -34,6 +36,19 @@ function outgoing({edges}) {
 
 export function compute(kind, data) {
   switch (kind) {
+    case 'summary': {
+      const nums = data.values.filter(x => x !== null);
+      return nums.length ? [nums.length, nums.reduce((a,b) => a+b,0), Math.min(...nums), Math.max(...nums)]
+        : [0, null, null, null];
+    }
+    case 'ranking': {
+      return data.values.map((x,i) => {
+        if (x === null) return null;
+        const ahead = data.values.filter(v => v !== null && (data.ascending ? v < x : v > x));
+        const rank = 1 + ahead.length;
+        return [rank + data.values.slice(0,i).filter(v => v === x).length, rank, 1 + new Set(ahead).size];
+      });
+    }
     case 'average': {
       const values = data.values.filter(x => x !== null);
       return [values.reduce((a,b) => a + b, 0), values.length];
@@ -97,15 +112,29 @@ function integerInput(label, value, change) {
   return field;
 }
 
-function numericLab(data, area, note) {
+function numericLab(data, area, note, kind) {
   const mean = Array.isArray(data.values);
+  const ranks = [];
+  const stats = [];
   function render() {
     const bad = area.querySelector(':invalid');
     if (bad) {
+      for (const output of [...stats, ...ranks.flat()]) output.textContent = '—';
       note.textContent = bad.getAttribute('aria-label') + '需要 −1000000 至 1000000 的整数。';
       return;
     }
-    if (mean) {
+    if (kind === 'summary') {
+      const values = compute(kind, data);
+      values.forEach((value,i) => {stats[i].textContent = value ?? 'NULL';});
+      note.textContent = values[0] ? '共 ' + data.values.length + ' 行。NULL 不参与统计，0 是有效值。'
+        : '没有非空值，计数为 0，其余结果为 NULL。';
+    } else if (kind === 'ranking') {
+      compute(kind, data).forEach((row,i) => ranks[i].forEach((el,j) => {
+        el.textContent = row?.[j] ?? '—';
+      }));
+      note.textContent = (data.ascending ? '升序' : '降序') +
+        '计算，保留原行顺序。并列时序号按原行号先后分配，排名跳号，密集排名连续。NULL 不参与。';
+    } else if (mean) {
       const [sum, n] = compute('average', data);
       const value = sum / n;
       const display = Number(value.toFixed(2));
@@ -120,6 +149,24 @@ function numericLab(data, area, note) {
     }
   }
   const grid = div('gl-amounts');
+  if (kind === 'summary') {
+    area.append(div('gl-stats', ...['非空行数','合计','最小值','最大值'].map(label => {
+      const value = strong('—');
+      stats.push(value);
+      return div('',label,value);
+    })));
+  }
+  if (kind === 'ranking') {
+    const direction = control('降序 ↓', () => {
+      data.ascending = !data.ascending;
+      direction.textContent = data.ascending ? '升序 ↑' : '降序 ↓';
+      render();
+    });
+    area.append(div('gl-actions', '排序方向', direction));
+    grid.classList.add('gl-ranking');
+    grid.append(div('gl-amount gl-rank-header',
+      ...['原行','数值','空值','序号','排名','密集排名'].map(label => create('span','',label))));
+  }
   area.append(grid);
   if (mean) {
     data.values.forEach((x,i) => {
@@ -132,7 +179,9 @@ function numericLab(data, area, note) {
         render();
       });
       nullable.querySelector('input').setAttribute('aria-label', label + ' 设为 NULL');
-      grid.append(div('gl-amount', label, input, nullable));
+      const cells = kind === 'ranking' ? [strong('—'),strong('—'),strong('—')] : [];
+      ranks.push(cells);
+      grid.append(div('gl-amount', label, input, nullable, ...cells));
     });
   } else {
     const endpoint = (label,key) => div('gl-amount', label, integerInput(label, data[key],
@@ -400,7 +449,9 @@ function decision(data, area, note, counter, second = false) {
   note.textContent = '请根据现有事实先做判断，再查看参考依据。';
 }
 
-const registry = {variable, relation, shared, average:numericLab, balance:numericLab, process: processLab, decision};
+const registry = {variable, relation, shared, average:numericLab, balance:numericLab,
+  summary:(data,area,note) => numericLab(data,area,note,'summary'),
+  ranking:(data,area,note) => numericLab(data,area,note,'ranking'), process: processLab, decision};
 const disposers = new WeakMap();
 
 export function mount(root, lab) {
@@ -423,7 +474,7 @@ export function mount(root, lab) {
   }
   if (kind === 'process') root.addEventListener('practice-pause', () => disposers.get(root)?.());
   const caption = kind === 'average' && unit.startsWith('table-average-')
-    ? '平均值实验' : /^section-/.test(unit) ? titles[kind] : titles[kind] + '　' + unit;
+    ? '平均值实验' : /^(section-|table-)/.test(unit) ? titles[kind] : titles[kind] + '　' + unit;
   const body = div('lab-body gl-body', div('lab-heading', div('lab-unit', caption),
     control('重置', reset)), div('lab-question', question), area, note);
   reset();
