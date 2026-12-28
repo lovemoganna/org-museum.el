@@ -13,6 +13,7 @@ import museum_pipeline as pipeline
 
 def verify(root, read):
     units = set()
+    catalog = []
     for record in pipeline.validate(root):
         if record["status"] != "published":
             continue
@@ -35,6 +36,12 @@ def verify(root, read):
             raise ValueError(f"Lab data mismatch on {href}")
         for lab in labs:
             units.add(lab["kind"])
+            catalog.append(dict(href=href + "#lab-" + pipeline.lab_anchor(lab), title=record["title"], lab=lab))
+    if json.loads(read("resources/labs/catalog.json")) != catalog:
+        raise ValueError("Experiment catalog does not match published Org sources")
+    for rel in ("resources/practice.js", "resources/labs/library.js", "resources/labs/library.css"):
+        if read(rel) != (Path(__file__).resolve().parents[1] / rel).read_bytes():
+            raise ValueError(f"Version mismatch for {rel}")
     required = set(pipeline.LABS) | {"variable","relation","decision","process"}
     if not required <= units <= required | {"average","balance","shared"}:
         raise ValueError("Required lesson missing")

@@ -200,7 +200,7 @@ function results(kind, data, rule, rows, focus) {
     '。各币种单独计算，按未取整均值严格比较。单账户组等于自身均值。'];
 }
 
-function mount(root) {
+export function mount(root) {
   const {v, kind, unit, cases} = JSON.parse(root.dataset.museumLab);
   if (v !== 1 || !Object.hasOwn(labels, kind)) return;
   const [letter, question, schema] = labels[kind];

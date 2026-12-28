@@ -1,0 +1,28 @@
+#content dialog.museum-practice {
+  width: min(980px, 88vw);
+  max-height: 86vh;
+  padding: 0;
+  border: 1px solid var(--museum-border-soft);
+  border-radius: 12px;
+  background: var(--museum-surface);
+  color: var(--museum-text);
+  font: 1rem/1.65 var(--museum-sans-font);
+  overflow: hidden;
+}
+.museum-practice::backdrop { background: rgb(10 20 32 / 45%); }
+.museum-practice > div:first-child {
+  display: flex; align-items: center; gap: 1rem;
+  padding: 1rem 1.5rem; border-bottom: 1px solid var(--museum-border-soft);
+}
+.museum-practice > div:first-child select { min-width: 0; flex: 1; }
+.museum-practice > div:last-child { max-height: calc(86vh - 5rem); overflow: auto; padding: 0 1.5rem; }
+#content .museum-practice [data-museum-lab] { margin: 0; border: none; }
+.museum-practice > div:first-child :is(select,button), .practice-table :is(select,textarea,button) {
+  font: inherit; color: inherit; padding: .3rem .7rem; border-radius: 5px;
+  border: 1px solid var(--museum-border-soft); background: var(--museum-surface-muted); cursor: pointer;
+}
+.practice-table { padding: 1.5rem 0; overflow-wrap: anywhere; }
+.practice-table dt { font-weight: 600; color: var(--museum-accent); }
+.practice-table dd { margin: 0 0 1em; }
+.practice-table textarea { display: block; width: 100%; box-sizing: border-box; cursor: text; margin-bottom: 1rem; }
+.practice-table button { margin: 0 1rem 1rem 0; }

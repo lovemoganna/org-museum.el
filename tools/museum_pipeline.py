@@ -9,6 +9,7 @@ import hashlib
 import html
 import json
 import os
+import posixpath
 from pathlib import Path
 import re
 import shutil
@@ -312,6 +313,29 @@ def inject_labs(root, engine, candidate, records):
                      f'{hint}</section>')
             doc = doc[:pos] + block + doc[pos:]
         page.write_text(doc, encoding="utf-8")
+
+
+def install_practice(source, engine, candidate, records):
+    pages, catalog = [], []
+    for record in records:
+        if record["status"] != "published":
+            continue
+        href = record["href"]
+        pages.append(href)
+        org = (source / record["path"]).read_text("utf-8-sig")
+        for lab in metadata(org).get("_labs", []):
+            catalog.append(dict(href=href + "#lab-" + lab_anchor(lab), title=record["title"], lab=lab))
+    if not catalog:
+        return
+    assets = candidate / "resources"
+    for name in ("practice.js", "labs/library.js", "labs/library.css"):
+        shutil.copyfile(engine / "resources" / name, assets / name)
+    (assets / "labs/catalog.json").write_text(json.dumps(catalog, ensure_ascii=False), "utf-8")
+    for href in pages:
+        page = candidate / href
+        src = posixpath.relpath("resources/practice.js", posixpath.dirname(href))
+        tag = f'<script type="module" src="{src}"></script>\n'
+        page.write_text(page.read_text("utf-8").replace("</head>", tag + "</head>", 1), "utf-8")
 
 
 def metadata(text: str):
@@ -648,6 +672,7 @@ def build(root: Path, engine: Path, output: Path, emacs: str):
                 (candidate / "assets.json").write_text(json.dumps(current, ensure_ascii=False), encoding="utf-8")
         refresh_legacy_shells(candidate, preserved)
         inject_labs(source, engine, candidate, records)
+        install_practice(source, engine, candidate, records)
         check_site(candidate, records)
         sha = git(root, "rev-parse", "HEAD")
         repository = json.loads((root / "museum.json").read_text(encoding="utf-8")).get("repository", "lovemoganna/org-notes")
