@@ -15,6 +15,12 @@ description: 扫描 Org Museum 全库并筛选教学候选，设计 V2 变量、
 
 ### 自动生成和复核
 
+语义提取的证据见 plan.json 中的 models。每条记录保留路径、章节行号、锚点和约束。仅支持明确的平行「条件则动作」分支、单个纯字面量 VALUES 查询、列明去重口径的共享关系和带费用的期初期末对账式。每条命题都要核对原段落中的例外。没有可靠条件或缺少锚点时转人工。
+
+SQL 仅静态识别 COUNT、SUM、AVG、MIN/MAX、WEIGHTED_AVG、MEDIAN、RANK 和 DENSE_RANK 的受限形状。不得执行源块。仅 AVG 与 WEIGHTED_AVG 可起草数值实验。average 保留空值，核对非空和及非空行数。shared 用账户与设备的二元记录生成去重无序对。balance 用同口径整数核算推算期末和差额。运行 draft 时用 --engine 指定带有 tools/lesson_shared.py 的引擎根。
+
+新类型需要对应版本的发布器与运行时。提交内容评审前核对生产引擎版本，禁止单独上线不兼容的声明。旧实验、过期规则与语义冲突不得静默改写。
+
 在包含 `tools/lesson_factory.py` 的引擎仓库中运行。需要 Git、Python 3.10+、Emacs、Playwright 与 Chromium。参数为本地知识库根目录和独立的新输出目录。Windows 未将 Emacs 加入 PATH 时，用 `--emacs` 指定程序。可设置 `MUSEUM_TEST_CHROMIUM` 指向本地 Chromium。
 
 ```sh

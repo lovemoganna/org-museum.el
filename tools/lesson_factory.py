@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 import museum_pipeline as pipeline
+import lesson_semantics
 
 ENGINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ENGINE / 'skills' / 'interactive-knowledge-engineering'))
@@ -20,6 +21,23 @@ def digest(data):
 
 def write(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf8')
+
+
+def write_plan(out, result):
+    """Keep the human-readable review index beside the complete evidence."""
+    write(out/'plan.json', result)
+    lines = ['# 语义模型复核', '',
+             f"已扫描 {result['scanned']} 篇，识别 {len(result['models'])} 条语义记录。"
+             f"本次共有 {len(result['jobs'])} 个候选实验，含原有步骤表和判断分支生成器的结果。",
+             '', '| 来源 | 原文与行号 | 命题 | 状态 |', '|---|---|---|---|']
+    for model in result['models']:
+        topic = model['path'].split('/')[-2]
+        anchor = model['anchor'] or '无锚点'
+        label = f"{topic} / {anchor} L{model['line']}"
+        cells = [model['source'],label,model['hypothesis'],model['status']]
+        lines.append('| ' + ' | '.join(s.replace('|','｜').replace('<','＜').replace('>','＞')
+                                        .replace('[','［').replace(']','］') for s in cells) + ' |')
+    (out/'models.md').write_text('\n'.join(lines)+'\n', encoding='utf8')
 
 
 def extract(section):
@@ -79,7 +97,13 @@ def make_job(record, section, extracted):
         baseline['counter'] = dict(draft['counter'], expected=other['expected'])
         hint = '先根据给出的事实选择，再切换情境。对照本节原文，找出导致判断改变的条件。'
     else:
-        hint = '这里假设每一步都依赖上一步。先预测停在哪一步，再补齐条件重试。只模拟表中顺序。'
+        hint = {
+            'average':'按上面的样本推演 AVG。先预测把 NULL 改为 0 会发生什么，再切换空值。这里按规则计算，不执行原文 SQL。',
+            'variable':'按样本推演加权平均。阈值仅用于练习，不执行原文 SQL。',
+            'balance':'先核对期初和期末，再取消计入最后一笔费用。差额按推算期末减去期末记录计算。',
+            'shared':'修改一条设备记录，观察共享账户对。重复记录只计算一次，共享设备不能证明账户属于同一个人。',
+            'process':'这里假设每一步都依赖上一步。先预测停在哪一步，再补齐条件重试。只模拟表中顺序。',
+        }[draft['kind']]
     payload = json.dumps(baseline, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
     pipeline.parse_lab(payload)
     return dict(path=record['path'], href=record['href'], wiki=record['wiki'],
@@ -88,17 +112,25 @@ def make_job(record, section, extracted):
 
 
 def plan(root):
-    jobs, review = [], []
+    jobs, review, models = [], [], []
     rows = lessons.scan(root, pipeline)
     for row in rows:
         text = (root / row['path']).read_text('utf-8-sig')
         seen = set()
         for section in lessons.leaves(text):
-            if section['active']:
-                continue
             anchor = section['anchor']
             try:
-                extracted = extract(section)
+                model, inferred = lesson_semantics.analyze(section)
+                if model:
+                    model.update(path=row['path'], line=section['line'], anchor=anchor,
+                                 status='已有实验' if section['active'] else '待复核')
+                    models.append(model)
+                if section['active']:
+                    continue
+                legacy = extract(section)
+                if legacy and inferred:
+                    raise ValueError('同一小节存在不同规则，需要拆分')
+                extracted = legacy or inferred
                 if not extracted:
                     continue
                 if not lessons.NORMAL.fullmatch(anchor):
@@ -108,10 +140,12 @@ def plan(root):
                 if extracted[0]['kind'] in seen:
                     raise ValueError('本篇已有同类候选，先核实新增教学价值')
                 jobs.append(make_job(row, section, extracted))
+                if model:
+                    model['status'] = '候选'
                 seen.add(extracted[0]['kind'])
             except (ValueError, pipeline.Invalid) as error:
                 review.append(dict(path=row['path'], line=section['line'], reason=str(error)))
-    return dict(scanned=len(rows), candidates=rows, jobs=jobs, review=review)
+    return dict(scanned=len(rows), candidates=rows, jobs=jobs, review=review, models=models)
 
 
 def render(original, jobs):
@@ -121,8 +155,11 @@ def render(original, jobs):
     for job in sorted(jobs, key=lambda j: -j['line']):
         start = job['line']
         end = next((i for i in range(start, len(lines)) if re.match(rb'^\*+\s', lines[i])), len(lines))
-        if any(re.search(rb'^\s*#\+begin_', line, re.I) for line in lines[start:end]):
-            raise ValueError('章节含块，不能可靠判断插入位置')
+        markers = [line.strip().lower() for line in lines[start:end]
+                   if re.search(rb'^\s*#\+(?:begin|end)_', line, re.I)]
+        if markers and (markers != [b'#+begin_src sql', b'#+end_src']
+                        or job['lab']['kind'] not in ('average','variable')):
+            raise ValueError('只允许已识别的单个静态 SQL 样本块')
         payload = json.dumps(job['lab'], ensure_ascii=False, separators=(',', ':'), allow_nan=False)
         block = '#+MUSEUM_LAB: ' + payload + '\n\n' + job['hint'] + '\n\n'
         if lines[end-1].strip():
@@ -137,7 +174,7 @@ def render(original, jobs):
 
 def stage(source, out):
     result = plan(source)
-    write(out/'plan.json', result)
+    write_plan(out, result)
     jobs = result['jobs']
     if not jobs:
         raise ValueError('没有可自动生成的实验，见 plan.json')
@@ -191,9 +228,10 @@ def gate(root, out, review=None):
     clean(source)
     revision = head(root)
     require(head(source) == revision == head(candidate), '基线和候选必须来自当前同一提交')
-    jobs = plan(source)['jobs']
-    require(jobs and jobs == json.loads((out/'plan.json').read_text('utf8'),
-            object_pairs_hook=pipeline.unique_fields)['jobs'],
+    computed = plan(source)
+    jobs = computed['jobs']
+    require(jobs and computed == json.loads((out/'plan.json').read_text('utf8'),
+            object_pairs_hook=pipeline.unique_fields),
             '候选清单与当前规则不一致')
     paths = sorted({job['path'] for job in jobs})
     changed = pipeline.git(candidate, 'diff', '--name-only', 'HEAD').splitlines()
@@ -224,7 +262,10 @@ def gate(root, out, review=None):
             rel = Path('resources/labs')/name
             require((ENGINE/rel).read_bytes() == (site/rel).read_bytes(), '实验运行时版本不一致')
     for href in sorted(r['href'] for r in records if r['status']=='published'):
-        counts = compare_pages(before/href, after/href)
+        try:
+            counts = compare_pages(before/href, after/href)
+        except ValueError as error:
+            raise ValueError(f'{href}: {error}') from error
         require(counts['added_labs'] == sum(j['href'] == href for j in jobs), '新增声明数量不符')
         reports[href] = counts
     proof = verify(after, jobs)
@@ -269,7 +310,7 @@ def main():
     try:
         if args.action == 'plan':
             result = plan(root)
-            write(out/'plan.json', result)
+            write_plan(out, result)
             report = dict(status='PLAN_ONLY', scanned=result['scanned'], generated=len(result['jobs']))
         else:
             if args.action == 'check':

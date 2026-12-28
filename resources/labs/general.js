@@ -1,10 +1,30 @@
 // V2 registry. All rules are fixed here. Lesson data only provides values and text.
 const titles = {
+  average: 'SQL 均值推演',
+  balance: '余额核对',
+  shared: '共享设备',
   variable: '变量实验',
   relation: '关系探索',
   process: '过程模拟',
   decision: '决策训练'
 };
+
+function sharedEvidence({links}) {
+  const accounts = new Map();
+  for (const [account, device] of links) {
+    if (!accounts.has(account)) accounts.set(account, new Set());
+    accounts.get(account).add(device);
+  }
+  const ids = [...accounts.keys()].sort();
+  const result = [];
+  for (const [i, a] of ids.entries()) {
+    for (const b of ids.slice(i + 1)) {
+      const devices = [...accounts.get(a)].filter(id => accounts.get(b).has(id)).sort();
+      if (devices.length) result.push({pair:[a, b], devices});
+    }
+  }
+  return result;
+}
 
 function outgoing({edges}) {
   const counts = new Map();
@@ -14,6 +34,16 @@ function outgoing({edges}) {
 
 export function compute(kind, data) {
   switch (kind) {
+    case 'average': {
+      const values = data.values.filter(x => x !== null);
+      return [values.reduce((a,b) => a + b, 0), values.length];
+    }
+    case 'balance': {
+      const end = data.entries.reduce((n, [, x, included]) => included ? n+x : n, data.opening);
+      return [end, end - data.closing];
+    }
+    case 'shared':
+      return sharedEvidence(data).map(row => row.pair);
     case 'variable': {
       const points = data.terms.reduce((n, [, x, w]) => n + x * w, 0);
       const weight = data.terms.reduce((n, [, , w]) => n + w, 0);
@@ -57,6 +87,72 @@ function toggle(label, value, update) {
   input.checked = value;
   input.onchange = () => update(input.checked);
   return create('label', 'gl-toggle', input, label);
+}
+
+function integerInput(label, value, change) {
+  const field = create('input');
+  Object.assign(field, {type:'number', min:'-1000000', max:'1000000', step:'1', required:true, value});
+  field.setAttribute('aria-label', label);
+  field.oninput = () => change(field.valueAsNumber);
+  return field;
+}
+
+function numericLab(data, area, note) {
+  const mean = Array.isArray(data.values);
+  function render() {
+    const bad = area.querySelector(':invalid');
+    if (bad) {
+      note.textContent = bad.getAttribute('aria-label') + '需要 −1000000 至 1000000 的整数。';
+      return;
+    }
+    if (mean) {
+      const [sum, n] = compute('average', data);
+      const value = sum / n;
+      const display = Number(value.toFixed(2));
+      note.replaceChildren('非空 ' + n + ' / ' + data.values.length + ' 行 · ',
+        strong(n ? 'AVG = ' + sum + ' ÷ ' + n + (display === value ? ' = ' : ' ≈ ') + display
+          : 'AVG = NULL'), n ? '。NULL 不参与分母，0 参与。' : '。没有非空值。');
+    } else {
+      const [end, diff] = compute('balance', data);
+      const changes = data.entries.filter(row => row[2]).map(([,x]) => (x<0?' − ':' + ') + Math.abs(x));
+      note.replaceChildren(data.opening + changes.join('') + ' = ' + end + '，期末记录 ' + data.closing + '。 ',
+        strong('差额 ' + (diff > 0 ? '+' : '') + diff + (diff ? ' · 不一致' : ' · 一致')));
+    }
+  }
+  const grid = div('gl-amounts');
+  area.append(grid);
+  if (mean) {
+    data.values.forEach((x,i) => {
+      const label = '第 ' + (i+1) + ' 行';
+      const input = integerInput(label, x ?? 0, n => {data.values[i] = n; render();});
+      input.disabled = x === null;
+      const nullable = toggle('NULL', input.disabled, checked => {
+        input.disabled = checked;
+        data.values[i] = checked ? null : input.valueAsNumber;
+        render();
+      });
+      nullable.querySelector('input').setAttribute('aria-label', label + ' 设为 NULL');
+      grid.append(div('gl-amount', label, input, nullable));
+    });
+  } else {
+    const endpoint = (label,key) => div('gl-amount', label, integerInput(label, data[key],
+      n => {data[key] = n; render();}));
+    grid.append(endpoint('期初', 'opening'));
+    data.entries.forEach((row,i) => {
+      const label = (i+1) + ' · ' + row[0];
+      const input = integerInput(label, row[1], n => {row[1] = n; render();});
+      input.disabled = !row[2];
+      const include = toggle('计入', row[2], checked => {
+        input.disabled = !checked;
+        row[2] = checked;
+        render();
+      });
+      include.querySelector('input').setAttribute('aria-label', label + ' 计入');
+      grid.append(div('gl-amount', label, input, include));
+    });
+    grid.append(endpoint('期末记录', 'closing'));
+  }
+  render();
 }
 
 function variable(data, area, note) {
@@ -180,6 +276,41 @@ function relation(data, area, note) {
   paint();
 }
 
+function shared(data, area, note) {
+  const devices = [...new Set(data.links.map(link => link[1]))].sort();
+  const inputs = div('gl-observations', strong('设备使用记录'));
+  const pairs = div('gl-matches');
+  const marks = [];
+  function render() {
+    const seen = new Set();
+    data.links.forEach((link, i) => {
+      const key = JSON.stringify(link);
+      marks[i].textContent = seen.has(key) ? '重复，忽略' : '';
+      seen.add(key);
+    });
+    const matches = sharedEvidence(data);
+    pairs.replaceChildren(strong('共享设备的账户对'));
+    if (!matches.length) pairs.append(div('gl-match-empty', '没有两个不同账户使用同一设备。'));
+    for (const {pair, devices} of matches) {
+      pairs.append(div('gl-match', strong(pair.join(' — ')), create('span', '', devices.join('、'))));
+    }
+    note.replaceChildren(data.links.length + ' 条记录，去重后 ' + seen.size + ' 条。共 ',
+      strong(matches.length + ' 对账户'), ' 共享设备。同一对账户只计一次，共享设备不能证明账户属于同一人。');
+  }
+  data.links.forEach((link, i) => {
+    const select = create('select');
+    select.setAttribute('aria-label', '第 ' + (i + 1) + ' 条记录中账户 ' + link[0] + ' 的设备');
+    for (const id of devices) select.add(new Option(id, id));
+    select.value = link[1];
+    select.onchange = () => { link[1] = select.value; render(); };
+    const mark = create('span', 'gl-warning');
+    marks.push(mark);
+    inputs.append(div('gl-observation', strong(link[0]), select, mark));
+  });
+  area.append(div('gl-shared', inputs, pairs));
+  render();
+}
+
 function processLab(data, area, note) {
   let timer = null, cursor = 0;
   const marks = [];
@@ -256,7 +387,7 @@ function decision(data, area, note, counter, second = false) {
   note.textContent = '请根据现有事实先做判断，再查看参考依据。';
 }
 
-const registry = {variable, relation, process: processLab, decision};
+const registry = {variable, relation, shared, average:numericLab, balance:numericLab, process: processLab, decision};
 const disposers = new WeakMap();
 
 export function mount(root, lab) {

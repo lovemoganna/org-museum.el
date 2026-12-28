@@ -1,4 +1,16 @@
 /* V2 components share typography, tokens and the container defined by labs.css. */
+.gl-amounts { max-width: 38rem; }
+.gl-amount {
+  display: grid;
+  grid-template-columns: minmax(4rem,1fr) minmax(5rem,9rem) minmax(4rem,7rem);
+  gap: .6rem;
+  align-items: center;
+  padding: .48rem 0;
+  border-bottom: 1px solid var(--lab-line);
+  font-variant-numeric: tabular-nums;
+}
+#content .gl-amount input[type=number] { max-width: 100%; }
+#content .gl-amount input:disabled { opacity: .5; }
 #content .gl-area {
   display: grid;
   gap: .85rem;
@@ -44,6 +56,23 @@
 #content .gl-body .gl-facts { margin: 0; padding-inline-start: 1.4em; }
 #content .gl-body .gl-facts li { margin: .3em 0; }
 #content .gl-body .lab-note > div { margin-block-start: .35em; }
+.gl-shared { display: grid; gap: 1.5rem 2.5rem; overflow-wrap: anywhere; }
+.gl-observation, .gl-match {
+  display: grid;
+  align-items: center;
+  gap: .65rem;
+  grid-template-columns: 1fr 1.4fr 1fr;
+  min-height: 3.4rem;
+  padding-block: .45rem;
+  border-bottom: 1px solid var(--lab-line);
+}
+.gl-match { grid-template-columns: 1fr 1fr; }
+.gl-observation span { font-size: .88rem; }
+.gl-match span, .gl-match-empty { color: var(--lab-muted); }
+.gl-match-empty { margin-top: .85rem; }
+@container lab (min-width: 680px) {
+  .gl-shared { grid-template-columns: 1.15fr 1fr; }
+}
 @container lab (min-width: 490px) {
   .gl-entity { grid-template-columns: 1fr 1.4fr 8rem; }
   .gl-edge { grid-template-columns: 1fr .85fr 1fr; }

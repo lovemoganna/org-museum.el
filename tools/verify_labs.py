@@ -35,7 +35,8 @@ def verify(root, read):
             raise ValueError(f"Lab data mismatch on {href}")
         for lab in labs:
             units.add(lab["kind"])
-    if units != set(pipeline.LABS) | {"variable","relation","decision","process"}:
+    required = set(pipeline.LABS) | {"variable","relation","decision","process"}
+    if not required <= units <= required | {"average","balance","shared"}:
         raise ValueError("Required lesson missing")
     for name in ("ui.js", "runtime.js", "labs.css", "sql.js", "worker.js", "sql-wasm-inline.js", "mount.js", "general.js", "general.css"):
         rel = "resources/labs/" + name

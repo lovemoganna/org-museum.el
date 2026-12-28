@@ -6,6 +6,7 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import sys
 
 # Match an explicit teaching mechanism and a separate, observable signal.
 RULES = {
@@ -19,16 +20,23 @@ NORMAL = re.compile(r'[a-zA-Z][a-zA-Z0-9-]{0,63}')
 
 def leaves(text):
     """Use only visible prose; skip blocks, drawers and excluded subtrees."""
-    block = hidden = drawer = None
+    block = hidden = drawer = sql = None
     section = None
     for n, line in enumerate(text.splitlines(), 1):
         if block:
             if re.match(r'\s*#\+end_' + re.escape(block) + r'\b', line, re.I):
+                if sql is not None and re.fullmatch(r'\s*#\+end_src\s*', line, re.I):
+                    section['sql'].append('\n'.join(sql))
+                sql = None
                 block = None
+            elif sql is not None:
+                sql.append(line)
             continue
         begin = re.match(r'\s*#\+begin_(\w+)', line, re.I)
         if begin:
             block = begin[1]
+            if section and not drawer and re.fullmatch(r'\s*#\+begin_src\s+sql\s*', line, re.I):
+                sql = []
             continue
         h = re.match(r'^(\*+)[ \t]+(.+)', line)
         if h:
@@ -41,7 +49,7 @@ def leaves(text):
             if re.search(r'^COMMENT\b|:noexport:', h[2], re.I):
                 hidden = depth
             else:
-                section = dict(depth=depth, line=n, title=h[2], anchor='', body=[], active=False)
+                section = dict(depth=depth, line=n, title=h[2], anchor='', body=[], active=False, sql=[])
             continue
         if not section or hidden:
             continue
@@ -120,6 +128,15 @@ def report(rows):
 
 
 def expected(kind, d):
+    if kind == 'shared':
+        import lesson_shared
+        return lesson_shared.expected(d)
+    if kind == 'average':
+        values = [v for v in d['values'] if v is not None]
+        return [sum(values),len(values)]
+    if kind == 'balance':
+        end = d['opening'] + sum(x for _,x,included in d['entries'] if included)
+        return [end, end-d['closing']]
     if kind == 'variable':
         total = sum(v*w for _, v, w in d['terms'])
         weight = sum(w for _, _, w in d['terms'])
@@ -155,7 +172,21 @@ def pair(draft, pipeline):
     else:
         if 'counter' in draft:
             raise ValueError('Automatic counterexample required')
-        if kind == 'variable':
+        if kind == 'shared':
+            import lesson_shared
+            other['data'] = data = lesson_shared.counter(data)
+        elif kind == 'balance':
+            entry = next((row for row in reversed(data['entries']) if row[1]), None)
+            if entry is None:
+                raise ValueError('No nonzero posting to test')
+            entry[2] = not entry[2]
+        elif kind == 'average':
+            values = data['values']
+            if None in values:
+                values[values.index(None)] = 0
+            else:
+                values[-1] = None
+        elif kind == 'variable':
             initial = expected(kind, data)[2]
             for row in data['terms']:
                 saved = row[1]
@@ -194,6 +225,7 @@ def main():
     make.add_argument('input', type=Path)
     make.add_argument('--paired', action='store_true', help='Embed the counterexample in a decision lesson')
     args = p.parse_args()
+    sys.path.insert(0, str(args.engine.resolve()/'tools'))
     spec = importlib.util.spec_from_file_location('pipeline', args.engine/'tools/museum_pipeline.py')
     engine = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(engine)

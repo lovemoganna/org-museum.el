@@ -51,6 +51,36 @@ def _relation(area, note, case, edit):
              'relationship conflict mismatch')
 
 
+def _shared(area, note, case, edit):
+    links = case['data']['links']
+    rows = area.locator('.gl-observation')
+    _require(rows.count() == len(links), 'wrong observation count')
+    seen = set()
+    for index, (account, device) in enumerate(links):
+        row = rows.nth(index)
+        field = row.get_by_role('combobox')
+        if edit and field.input_value() != device:
+            field.select_option(device)
+        _require(row.locator('strong').inner_text() == account and field.input_value() == device,
+                 'account or device mismatch')
+        duplicate = (account, device) in seen
+        _require(row.locator('.gl-warning').inner_text() == ('重复，忽略' if duplicate else ''),
+                 'wrong duplicate flag')
+        seen.add((account, device))
+    # Self-join the observations independently of the JS per-account set intersection.
+    pairs = {}
+    for a, d in seen:
+        for b, other in seen:
+            if a < b and d == other:
+                pairs.setdefault((a, b), set()).add(d)
+    _require([list(p) for p in sorted(pairs)] == case['expected'], 'wrong expected shared pairs')
+    _require(area.locator('.gl-match strong').all_text_contents() == [' — '.join(p) for p in sorted(pairs)]
+             and area.locator('.gl-match span').all_text_contents() ==
+             ['、'.join(sorted(pairs[p])) for p in sorted(pairs)], 'wrong account pairs or evidence')
+    _require(note.inner_text().startswith(f'{len(links)} 条记录，去重后 {len(seen)} 条。共 {len(pairs)} 对账户'),
+             'wrong shared summary')
+
+
 def _process(area, note, case, edit):
     steps = case['data']['steps']
     buttons = area.get_by_role('checkbox')
@@ -87,7 +117,47 @@ def _decision(area, note, case, edit):
              'decision feedback mismatch')
 
 
-CHECKS = dict(variable=_variable, relation=_relation, process=_process, decision=_decision)
+def _numbers(area, note, case, edit):
+    mean = case['kind'] == 'average'
+    values = case['data']['values'] if mean else case['data']['entries']
+    fields = area.locator('input[type=number]')
+    checks = area.get_by_role('checkbox')
+    _require(checks.count() == len(values), 'wrong numeric row count')
+    for i, row in enumerate(values):
+        checked = row is None if mean else row[2]
+        if edit:
+            checks.nth(i).set_checked(checked)
+        field = fields.nth(i if mean else i+1)
+        _require(checks.nth(i).is_checked() == checked and
+                 field.is_disabled() == (checked if mean else not checked), 'wrong inclusion state')
+        target = row if mean else row[1]
+        if target is not None:
+            _require(field.input_value() == str(target), 'incorrect numeric input')
+    a, b = case['expected']
+    text = note.inner_text()
+    if mean:
+        if b:
+            display = Decimal.from_float(a/b).quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
+            number = format(display, 'f').rstrip('0').rstrip('.')
+            symbol = '=' if float(display) == a/b else '≈'
+            expected = f'AVG = {a} ÷ {b} {symbol} {number}'
+        else:
+            expected = 'AVG = NULL'
+        _require(note.locator('strong').inner_text() == expected, 'mean mismatch')
+        if edit:
+            for i in range(len(values)):
+                checks.nth(i).check()
+            _require(note.locator('strong').inner_text() == 'AVG = NULL', 'empty average must be NULL')
+            for i, row in enumerate(values):
+                checks.nth(i).set_checked(row is None)
+    else:
+        _require(f"= {a}，期末记录 {case['data']['closing']}。" in text and
+                 note.locator('strong').inner_text() == '差额 ' + ('+' if b > 0 else '') +
+                 str(b) + (' · 不一致' if b else ' · 一致'), 'balance mismatch')
+
+
+CHECKS = dict(variable=_variable, relation=_relation, shared=_shared, process=_process,
+              decision=_decision, average=_numbers, balance=_numbers)
 
 
 def _snapshot(root):

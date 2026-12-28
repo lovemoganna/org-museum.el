@@ -147,6 +147,34 @@ def validate_general(lab):
         total = sum(quantity(v) * quantity(w, 1) for _, v, w in terms)
         weight = sum(row[2] for row in terms)
         expected = [total, weight, total >= weight * quantity(data["threshold"])]
+    elif kind == "shared":
+        lab_require(data.keys() == {"links"})
+        devices = {}
+        for account, device in items("links", 2, 16, 2):
+            for value in (account, device):
+                lab_require(re.fullmatch(r"[A-Z][A-Z0-9]{0,15}", label(value)))
+            devices.setdefault(account, set()).add(device)
+        accounts = sorted(devices)
+        expected = [[a,b] for i,a in enumerate(accounts) for b in accounts[i+1:]
+                    if devices[a] & devices[b]]
+    elif kind == "average":
+        lab_require(data.keys() == {"values"})
+        values = [x for x in items("values", 2, 16) if x is not None]
+        lab_require(all(type(x) is int and abs(x) <= 1000000 for x in values))
+        expected = [sum(values), len(values)]
+    elif kind == "balance":
+        lab_require(data.keys() == {"opening","closing","entries"})
+        def amount(x):
+            lab_require(type(x) is int and abs(x) <= 1000000)
+            return x
+        total = amount(data["opening"])
+        for name, signed, included in items("entries", 1, 12, 3):
+            label(name)
+            amount(signed)
+            lab_require(type(included) is bool)
+            if included:
+                total += signed
+        expected = [total, total - amount(data["closing"])]
     elif kind == "relation":
         lab_require(data.keys() == {"nodes", "edges", "unique"} and type(data["unique"]) is bool)
         counts = Counter()
