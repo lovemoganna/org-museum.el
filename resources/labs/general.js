@@ -371,6 +371,15 @@ function decision(data, area, note, counter, second = false) {
         div('', '你的判断：' + text), div('', '参考判断：' + compute('decision', data)),
         div('', (counter ? '判断依据：' : '证据缺口：') + data.evidence), div('', '适用条件：' + data.condition));
       if (counter) {
+        if (second) {
+          const review = create('details', 'gl-compare', create('summary', '', '对照两次判断'));
+          for (const [label, current, previous] of [['情境一', counter, data], ['情境二', data, counter]]) {
+            const changed = current.facts.filter(fact => !previous.facts.includes(fact));
+            review.append(div('', strong(label), '　', current.options[current.answer]),
+              div('', changed.length ? changed.join('　') : '其余条件不变'), div('', current.evidence));
+          }
+          note.append(review);
+        }
         note.append(control(second ? '返回原情境' : '改变证据，再判断', () => {
           area.replaceChildren();
           decision({...counter, options:data.options}, area, note, data, !second);
@@ -408,7 +417,8 @@ export function mount(root, lab) {
     const dispose = registry[kind](structuredClone(lab.data), area, note, lab.counter);
     disposers.set(root, dispose || null);
   }
-  const body = div('lab-body gl-body', div('lab-heading', div('lab-unit', titles[kind] + '　' + unit),
+  const caption = /^section-/.test(unit) ? titles[kind] : titles[kind] + '　' + unit;
+  const body = div('lab-body gl-body', div('lab-heading', div('lab-unit', caption),
     control('重置', reset)), div('lab-question', question), area, note);
   reset();
   root.setAttribute('aria-label', question);

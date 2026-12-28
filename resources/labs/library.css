@@ -15,7 +15,14 @@
   padding: 1rem 1.5rem; border-bottom: 1px solid var(--museum-border-soft);
 }
 .museum-practice > div:first-child select { min-width: 0; flex: 1; }
-.museum-practice > div:last-child { max-height: calc(86vh - 5rem); overflow: auto; padding: 0 1.5rem; }
+.museum-practice > div:last-child { max-height: calc(86vh - 9rem); overflow: auto; padding: 0 1.5rem; overscroll-behavior: contain; }
+.practice-search { display: flex; gap: 1rem; padding: .5rem 1.5rem; align-items: center; color: var(--museum-text-muted); font-size: .9rem; }
+.practice-search input { flex: 1; min-width: 0; padding: .4rem 0; border: none; border-bottom: 1px solid var(--museum-border-soft); font: inherit; color: var(--museum-text); background: transparent; }
+.practice-search input::placeholder { color: var(--museum-text-muted); }
+.practice-table [role=status]:not(:empty) { margin-bottom: 1rem; padding: .75rem 1rem; border-inline-start: 3px solid var(--museum-accent); background: var(--museum-surface-muted); }
+.practice-table button:disabled { opacity: .55; cursor: default; }
+.practice-table select { max-width: 85%; }
+.museum-practice [hidden] { display: none !important; }
 #content .museum-practice [data-museum-lab] { margin: 0; border: none; }
 .museum-practice > div:first-child :is(select,button), .practice-table :is(select,textarea,button) {
   font: inherit; color: inherit; padding: .3rem .7rem; border-radius: 5px;

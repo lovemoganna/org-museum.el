@@ -1,4 +1,7 @@
 /* V2 components share typography, tokens and the container defined by labs.css. */
+.gl-compare { margin: .8rem 0; }
+.gl-compare summary { cursor: pointer; color: var(--museum-accent); }
+.gl-compare > div:has(strong) { margin-top: .7rem; }
 .gl-amounts { max-width: 38rem; }
 .gl-amount {
   display: grid;
