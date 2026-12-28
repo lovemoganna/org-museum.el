@@ -29,15 +29,31 @@ def verify(site):
             panel.get_by_text('下一行').click()
             expect(panel.locator('[role=status]')).to_be_empty()
         options=select.locator('optgroup').last.locator('option')
-        assert options.count()>=16
+        assert options.count()>=77
         for option in options.all():
             select.select_option(value=option.get_attribute('value'))
             expect(panel.locator('.lab-body')).to_be_visible(timeout=60000)
             assert panel.evaluate('(e)=>e.scrollWidth<=e.clientWidth+1')
             print('PASS',option.text_content().split(' · ')[0],flush=True)
+        search=panel.get_by_label('搜索实验')
+        search.fill('p05-release')
+        search.press('Enter')
+        panel.get_by_role('button',name='自动执行').click()
+        search.fill('prompt-backtest')
+        search.press('Enter')
+        expect(panel.locator('.gl-facts')).to_be_visible()
+        search.fill('p05-release')
+        search.press('Enter')
+        expect(panel.get_by_role('button',name='下一步')).to_be_enabled()
+        expect(panel.get_by_role('button',name='自动执行')).to_be_visible()
         page.keyboard.press('Escape')
         expect(panel).to_have_count(0)
         expect(trigger).to_be_focused()
+        page.get_by_text('用这张表自测',exact=True).first.click()
+        panel.get_by_role('button',name='核对原文').click()
+        panel.get_by_role('button',name='稍后再练').click()
+        panel.get_by_role('button',name='重练标记项（1）').click()
+        expect(panel.locator('[role=status]')).to_be_empty()
         assert not errors,errors
         browser.close()
 

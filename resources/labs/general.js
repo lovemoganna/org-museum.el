@@ -335,7 +335,11 @@ function processLab(data, area, note) {
         '下一步为“' + data.steps[cursor][0] + '”。');
   }
   function advance() {
-    if (!area.isConnected) return stop();
+    if (!area.isConnected) {
+      stop();
+      render();
+      return;
+    }
     if (data.steps[cursor]?.[1]) cursor++;
     render();
   }
@@ -358,7 +362,7 @@ function processLab(data, area, note) {
   });
   area.append(div('gl-actions', next, run));
   render();
-  return stop;
+  return () => { stop(); render(); };
 }
 
 function decision(data, area, note, counter, second = false) {
@@ -417,6 +421,7 @@ export function mount(root, lab) {
     const dispose = registry[kind](structuredClone(lab.data), area, note, lab.counter);
     disposers.set(root, dispose || null);
   }
+  if (kind === 'process') root.addEventListener('practice-pause', () => disposers.get(root)?.());
   const caption = /^section-/.test(unit) ? titles[kind] : titles[kind] + '　' + unit;
   const body = div('lab-body gl-body', div('lab-heading', div('lab-unit', caption),
     control('重置', reset)), div('lab-question', question), area, note);

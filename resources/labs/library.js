@@ -148,6 +148,9 @@ export async function open(tables, selected) {
     return name + ' · ' + (question || types[kind]);
   };
   let items = [], active;
+  function pause() {
+    body.firstElementChild?.dispatchEvent(new Event('practice-pause'));
+  }
   function list() {
     const words = search.value.trim().toLowerCase().split(/\s+/);
     choice.replaceChildren();
@@ -182,6 +185,7 @@ export async function open(tables, selected) {
     }
     const key = entry.href || entry.table || 'recall';
     const host = sessions.get(key) || node('div');
+    pause();
     body.replaceChildren(host);
     body.scrollTop = 0;
     if (sessions.has(key)) return;
@@ -205,16 +209,22 @@ export async function open(tables, selected) {
     }
   }
   choice.onchange = show;
+  dialog.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dialog.close();
+  });
   search.oninput = list;
   search.onkeydown = e => {
     if (e.key === 'Enter' && !e.isComposing && items.length) {
+      e.preventDefault();
       choice.selectedIndex = 0;
       show();
-      choice.focus();
     }
   };
   source.onclick = close.onclick = () => dialog.close();
-  dialog.onclose = () => dialog.remove();
+  dialog.onclose = () => { pause(); dialog.remove(); };
   document.querySelector('#content').append(dialog);
   dialog.showModal();
   list();
