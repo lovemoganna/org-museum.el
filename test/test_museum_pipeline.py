@@ -156,6 +156,53 @@ class Validation(unittest.TestCase):
         with self.assertRaises(m.Invalid): m.validate(self.root)
 
 class SourceSync(unittest.TestCase):
+    def test_review_limits_scope_even_with_broken_unselected_draft(self):
+        self.write(self.root, "note-12345678", "selected")
+        self.write(self.root, "note-87654321", "#+MUSEUM_LAB: broken")
+        rel = self.path.relative_to(self.root).as_posix()
+        m.validate(self.root, local_files=[rel])
+        with self.assertRaises(m.Invalid):
+            m.validate(self.root)
+        plan = m.review(self.root)
+        plan["files"] = [f for f in plan["files"] if f["path"] == rel]
+        result = m.sync(self.root, plan)
+        self.assertEqual(result["status"], "submitted")
+        self.assertEqual(self.run_git(self.root, "diff", "--name-only", plan["base"], "HEAD"), rel)
+        self.assertIn("note-87654321", self.run_git(self.root, "status", "--porcelain"))
+
+    def test_review_stale_and_empty_never_push(self):
+        self.write(self.root, "note-12345678", "selected")
+        plan = m.review(self.root)
+        for bad in ({}, dict(plan, files=[]), dict(plan, files=plan["files"]*2)):
+            with self.assertRaises(m.Invalid):
+                m.sync(self.root, bad)
+        self.path.unlink()
+        with self.assertRaisesRegex(m.Invalid, "review"):
+            m.sync(self.root, plan)
+        self.assertEqual(self.run_git(self.remote, "rev-parse", "main"), plan["base"])
+
+    def test_emacs_save_review_and_selected_push(self):
+        import os, sys, shutil
+        emacs = os.environ.get("MUSEUM_EMACS") or shutil.which("emacs")
+        if not emacs:
+            self.skipTest("Set MUSEUM_EMACS for batch integration")
+        engine = Path(__file__).resolve().parents[1]
+        second = self.root / "notes/programming/sql/note-87654321.org"
+        second.unlink()
+        extra = self.write(self.root, "note-22222222", "unselected")
+        before = self.run_git(self.remote, "rev-parse", "main")
+        env = dict(os.environ, MUSEUM_TEST_ROOT=str(self.root), MUSEUM_TEST_PYTHON=sys.executable,
+                   GIT_ALLOW_PROTOCOL="file")
+        run = subprocess.run([emacs, "-Q", "--batch", "-L", str(engine),
+                              "-l", str(engine/"test/source-review.el")],
+                             env=env, capture_output=True, timeout=70)
+        self.assertEqual(run.returncode, 0, run.stderr.decode("utf8", "replace")[-1800:])
+        self.assertEqual(self.run_git(self.remote, "diff", "--name-only", before, "main"),
+                         self.path.relative_to(self.root).as_posix())
+        self.assertIn("reviewed edit", self.run_git(self.remote, "show", "main:notes/programming/sql/note-12345678.org"))
+        self.assertFalse(second.exists())
+        self.assertTrue(extra.exists())
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.parent = Path(self.tmp.name)

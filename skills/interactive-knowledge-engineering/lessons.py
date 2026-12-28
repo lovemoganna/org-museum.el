@@ -224,6 +224,7 @@ def main():
     make = cmd.add_parser('draft')
     make.add_argument('input', type=Path)
     make.add_argument('--paired', action='store_true', help='Embed the counterexample in a decision lesson')
+    make.add_argument('--compact', action='store_true', help='Omit redundant labels in verified decision drafts')
     args = p.parse_args()
     sys.path.insert(0, str(args.engine.resolve()/'tools'))
     spec = importlib.util.spec_from_file_location('pipeline', args.engine/'tools/museum_pipeline.py')
@@ -233,7 +234,14 @@ def main():
         rows = scan(args.root.resolve(), engine)
         print(json.dumps(rows, ensure_ascii=False, indent=2) if args.json else '\n'.join(report(rows)))
     else:
-        lines = pair(json.loads(args.input.read_text('utf-8-sig')), engine)
+        draft = json.loads(args.input.read_text('utf-8-sig'))
+        if args.compact:
+            if draft.get('kind') != 'decision' or not hasattr(engine, 'compact_decision'):
+                p.error('--compact requires a decision and a compatible publisher')
+            draft = engine.parse_lab(json.dumps(draft, ensure_ascii=False, allow_nan=False))
+            if 'counter' in draft:
+                draft['counter'].pop('expected')
+        lines = pair(draft, engine)
         if args.paired:
             original, other = [json.loads(line.split(': ', 1)[1]) for line in lines]
             if original['kind'] != 'decision':
@@ -244,6 +252,10 @@ def main():
             engine.parse_lab(payload)
             lines = ['#+MUSEUM_LAB: ' + payload]
         for line in lines:
+            if args.compact:
+                lab = json.loads(line.split(': ', 1)[1])
+                line = '#+MUSEUM_LAB: ' + json.dumps(engine.compact_decision(lab), ensure_ascii=False,
+                                                    separators=(',', ':'), allow_nan=False)
             print(line)
 
 

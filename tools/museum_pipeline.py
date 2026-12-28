@@ -14,6 +14,8 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
+import difflib
 import tempfile
 import time
 import urllib.request
@@ -108,18 +110,29 @@ def lab_expected(kind, data, rule):
 
 
 def validate_general(lab):
+    """Return the full runtime payload, expanding only redundant decision fields."""
     if "counter" in lab:
-        base = {k:v for k,v in lab.items() if k != "counter"}
-        validate_general(base)
+        base = validate_general({k:v for k,v in lab.items() if k != "counter"})
         alt = lab["counter"]
         lab_require(base["kind"] == "decision" and type(alt) is dict and
-                    alt.keys() == {"facts","answer","condition","evidence","expected"})
+                    {"facts","answer","evidence"} <= alt.keys() <=
+                    {"facts","answer","condition","evidence","expected"})
         changed = {**base["data"], **{k:v for k,v in alt.items() if k != "expected"}}
-        validate_general({**base, "data":changed, "expected":alt["expected"]})
+        # Never inherit the first answer. Validate the counter independently.
+        second = {k:v for k,v in base.items() if k != "expected"}
+        second["data"] = changed
+        if "expected" in alt:
+            second["expected"] = alt["expected"]
+        checked = validate_general(second)
         lab_require(set(changed["facts"]) != set(base["data"]["facts"]) and
                     all(changed[k] != base["data"][k] for k in ("answer","evidence")))
-        return lab
-    lab_require(lab.keys() == {"v", "kind", "unit", "question", "data", "expected"})
+        return {**base, "counter": {**alt, "condition": changed["condition"],
+                                   "expected": checked["expected"]}}
+    if lab.get("kind") == "decision" and "expected" not in lab:
+        # Keep explicit null invalid. Only omission allows label derivation.
+        lab_require(lab.keys() == {"v", "kind", "unit", "question", "data"})
+    else:
+        lab_require(lab.keys() == {"v", "kind", "unit", "question", "data", "expected"})
     kind, data = lab["kind"], lab["data"]
     lab_require(type(data) is dict and type(lab["unit"]) is str
                 and re.fullmatch("[A-Za-z][A-Za-z0-9-]{0,63}", lab["unit"]))
@@ -208,10 +221,25 @@ def validate_general(lab):
         label(data["condition"])
         lab_require(quantity(data["answer"]) < len(options))
         expected = options[data["answer"]]
+        if "expected" not in lab:
+            return {**lab, "expected": expected}
     else:
         raise Invalid("org: unsupported lab kind")
     lab_require(json.dumps(expected) == json.dumps(lab["expected"]))
     return lab
+
+
+def compact_decision(lab):
+    """Drop only redundant labels after checking the author's explicit answers."""
+    full = parse_lab(json.dumps(lab, ensure_ascii=False, allow_nan=False))
+    lab_require(full["kind"] == "decision")
+    short = {k: v for k, v in full.items() if k != "expected"}
+    if "counter" in full:
+        alt = {k: v for k, v in full["counter"].items() if k != "expected"}
+        if alt["condition"] == full["data"]["condition"]:
+            del alt["condition"]
+        short["counter"] = alt
+    return short
 
 
 def lab_anchor(lab):
@@ -402,13 +430,20 @@ def metadata(text: str):
 def prose(text):
     return re.sub(r"(?ims)^\s*#\+begin_(src|example)\b[^\n]*\n.*?^\s*#\+end_\1\s*$", "", text)
 
-def validate(root: Path):
+def validate(root: Path, *, local_files=None):
     root = root.resolve()
     records, seen = [], set()
     notes = root / "notes"
     if not notes.exists():
         return records
-    for path in sorted(notes.rglob("*")):
+    if local_files is not None:
+        if not local_files or any(not p.startswith(("notes/", "note-assets/")) for p in local_files):
+            raise Invalid("check: expected managed files")
+        selected = [within(root, p) for p in local_files]
+        if any(not p.is_file() for p in selected):
+            raise Invalid("check: missing file")
+    for path in sorted(notes.rglob("*") if local_files is None else
+                       (p for p in selected if p.is_relative_to(notes))):
         relative = path.relative_to(root).as_posix()
         within(root, relative)
         if not path.is_file():
@@ -450,13 +485,16 @@ def validate(root: Path):
                         "title": meta["TITLE"], "status": status,
                         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
                         "href": "pages/collected/" + path.relative_to(notes).with_suffix(".html").as_posix()})
-    known_ids = seen | {p["id"] for p in legacy_records(root)}
-    for record in records:
+    # Cross-note references and global uniqueness require the publication snapshot.
+    if local_files is None:
+        known_ids = seen | {p["id"] for p in legacy_records(root)}
+    for record in records if local_files is None else ():
         text = prose((root / record["path"]).read_text(encoding="utf-8-sig"))
         for target in re.findall(r"\[\[wiki:([^]\n]+)\]", text):
             if target.split("#", 1)[0] not in known_ids:
                 raise Invalid(f"link: unresolved wiki link in {record['path']}")
-    for path in sorted((root / "note-assets").rglob("*")):
+    for path in sorted((root / "note-assets").rglob("*") if local_files is None else
+                       (p for p in selected if p.is_relative_to(root / "note-assets"))):
         within(root, path.relative_to(root).as_posix())
         if path.is_file():
             if path.suffix.lower() not in ASSET_EXTENSIONS or path.stat().st_size > 20 * 1024 * 1024:
@@ -761,13 +799,62 @@ def reconcile(root, base, head, snapshots):
     git(root, "update-ref", "refs/heads/main", head, base)
     git(root, "read-tree", head)
 
-def sync(root: Path):
-    with sync_lock(root.resolve()):
-        return sync_locked(root)
+def changes(root):
+    status = git(root, "status", "--porcelain=v1", "--untracked-files=all", "-z",
+                 "--", "notes/", "note-assets/", binary=True)
+    files = {}
+    for entry in status.split(b"\0"):
+        if not entry:
+            continue
+        if entry[:1] not in (b" ", b"?"):
+            raise Invalid("review: finish staged changes or conflicts first")
+        name = entry[3:].decode("utf-8")
+        if not name.isprintable() or not name.startswith(("notes/", "note-assets/")):
+            raise Invalid("review: unexpected file name")
+        target = within(root, name)
+        files[name] = target.read_bytes() if target.is_file() else None
+    return files
 
-def sync_locked(root: Path):
+def fingerprint(content):
+    return "deleted" if content is None else hashlib.sha256(content).hexdigest()
+
+def review(root):
+    base = git(root, "rev-parse", "HEAD")
+    rows = []
+    for name, data in changes(root).items():
+        before = blob(root, base, name)
+        action = "delete" if data is None else "add" if before is None else "edit"
+        diff = title = ""
+        if name.endswith(".org"):
+            old = (before or b"").decode("utf-8-sig", "replace").splitlines()
+            new = (data or b"").decode("utf-8-sig", "replace").splitlines()
+            title = next((line[8:].strip() for line in new or old
+                          if line.upper().startswith("#+TITLE:")), "")
+            diff = "\n".join(difflib.unified_diff(old, new, name, name, lineterm=""))
+        rows.append(dict(path=name, action=action, digest=fingerprint(data),
+                         size=len(data or b""), title=title, diff=diff))
+    return dict(base=base, files=rows)
+
+def reviewed_files(root, base, selection):
+    if (not isinstance(selection, dict) or selection.get("base") != base or
+            not isinstance(selection.get("files"), list) or not selection["files"]):
+        raise Invalid("review: empty or outdated selection")
+    available = changes(root)
+    result = {}
+    for row in selection["files"]:
+        name = row.get("path") if isinstance(row, dict) else None
+        if (not isinstance(name, str) or name not in available or name in result or
+                row.get("digest") != fingerprint(available[name])):
+            raise Invalid("review: selection changed; review again")
+        result[name] = available[name]
+    return result
+
+def sync(root: Path, selection=None):
+    with sync_lock(root.resolve()):
+        return sync_locked(root, selection)
+
+def sync_locked(root: Path, selection):
     root = root.resolve()
-    validate(root)
     config = json.loads((root / "museum.json").read_text(encoding="utf-8"))
     if config.get("publishMode") != "actions" or config.get("repository") != "lovemoganna/org-notes":
         raise Invalid("sync: source repository is not configured")
@@ -777,22 +864,16 @@ def sync_locked(root: Path):
     if git(root, "branch", "--show-current") != "main" or git(root, "diff", "--cached", "--name-only"):
         raise Invalid("sync: requires main and an empty staging area")
     base = git(root, "rev-parse", "HEAD")
-    status = git(root, "status", "--porcelain=v1", "-z", "--", "notes/", "note-assets/", binary=True)
-    paths = []
-    for entry in status.split(b"\0"):
-        if not entry:
-            continue
-        if b"R" in entry[:2] or b"C" in entry[:2]:
-            raise Invalid("sync: use stable filenames; renames require explicit review")
-        path = entry[3:].decode("utf-8")
-        if path.endswith("/"):
-            paths.extend(p.relative_to(root).as_posix() for p in within(root, path).rglob("*") if p.is_file())
-        else:
-            paths.append(path)
-    paths = sorted(set(paths))
-    snapshots = {p: within(root, p).read_bytes() if within(root, p).is_file() else None for p in paths}
+    if selection is None:
+        validate(root)
+        snapshots = changes(root)
+    else:
+        snapshots = reviewed_files(root, base, selection)
+    paths = sorted(snapshots)
     git(root, "fetch", "origin", "main")
     head = git(root, "rev-parse", "origin/main")
+    if selection is not None and head != base:
+        raise Invalid("review: remote changed; update main and review again")
     if subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", base, head], capture_output=True).returncode:
         raise Invalid("sync: local history is ahead or diverged; no commits discarded")
     if not paths:
@@ -814,10 +895,16 @@ def sync_locked(root: Path):
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(content)
             validate(checkout)
-            git(checkout, "add", "--", *paths)
+            git(checkout, "--literal-pathspecs", "add", "--", *paths)
             if git(checkout, "diff", "--cached", "--name-only"):
                 git(checkout, "commit", "-m", "notes: sync saved knowledge sources")
                 head = git(checkout, "rev-parse", "HEAD")
+                if selection is not None:
+                    if (git(root, "rev-parse", "HEAD") != base or
+                            git(root, "branch", "--show-current") != "main" or
+                            git(root, "diff", "--cached", "--name-only") or
+                            reviewed_files(root, base, selection) != snapshots):
+                        raise Invalid("review: checkout changed; review again")
                 git(checkout, "push", "origin", f"{head}:refs/heads/main")
             # Keep note edits made while sync ran; they remain dirty for retry.
             reconcile(root, base, head, snapshots)
@@ -860,7 +947,9 @@ def verify_live(site: str, commit: str, attempts=12, interval=15):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["validate", "build", "sync", "verify"])
+    parser.add_argument("command", choices=["validate", "build", "check", "review", "sync", "verify"])
+    parser.add_argument("--file", action="append")
+    parser.add_argument("--selection", help="reviewed JSON manifest, or - for stdin")
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--engine", type=Path)
     parser.add_argument("--output", type=Path)
@@ -871,8 +960,24 @@ def main():
     try:
         if args.command == "validate":
             result = {"status": "valid", "notes": validate(args.root)}
+        elif args.command == "check":
+            if not args.file:
+                raise Invalid("check: no files")
+            validate(args.root, local_files=args.file)
+            result = {"status":"checked"}
+        elif args.command == "review":
+            result = review(args.root.resolve())
         elif args.command == "sync":
-            result = sync(args.root)
+            if not args.selection:
+                raise Invalid("review: explicit --selection required")
+            raw = sys.stdin.buffer.read() if args.selection == "-" else Path(args.selection).read_bytes()
+            try:
+                selection = json.loads(raw)
+            except (UnicodeError, ValueError) as error:
+                raise Invalid("review: invalid manifest") from error
+            if not isinstance(selection, dict):
+                raise Invalid("review: invalid manifest")
+            result = sync(args.root, selection)
         elif args.command == "verify":
             if not args.commit:
                 parser.error("verify requires --commit")

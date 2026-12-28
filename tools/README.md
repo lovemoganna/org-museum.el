@@ -1,14 +1,15 @@
 # Chat knowledge pipeline
 
 `museum_pipeline.py` is the shared entry for source validation, local preview,
-Actions export and source-only save synchronization. Python 3.10+ and Emacs
+Actions export and reviewed source publication. Python 3.10+ and Emacs
 27.1+ are required. The publisher checkout is pinned to a commit in the source
 repository's workflow. Notes are data: batch export disables Babel evaluation.
 
 ```sh
 python tools/museum_pipeline.py validate --root /path/to/org-notes
 python tools/museum_pipeline.py build --root /path/to/org-notes --engine . --output /path/to/new-preview
-python tools/museum_pipeline.py sync --root /path/to/org-notes
+python tools/museum_pipeline.py check --root /path/to/org-notes --file notes/knowledge/topic/note-12345678.org
+python tools/museum_pipeline.py review --root /path/to/org-notes
 ```
 
 Build requires an absent output directory and preserves legacy HTML bytes.
@@ -43,14 +44,40 @@ Optional Emacs setup (after loading org-museum):
 (org-museum-source-sync-mode 1)
 ```
 
-Only saves under notes/ and note-assets/ trigger the ten-second debounce.
-The root must be main with an empty staging area and an Actions museum.json.
-Synchronization uses an OS lock, fetches remote first, commits in an isolated
-worktree, and pushes without force. Disjoint changes are merged; same-file
-conflicts preserve local bytes. Saves during a push remain pending. Network
-failures retry with backoff; permissions, invalid notes and conflicts halt
-until `M-x org-museum-source-sync-now` is explicitly invoked. Pending saved
-changes are recovered from Git when the mode starts again.
+Saving a managed file queues local checks of changed files only. The default
+delay is two seconds. Enabling the mode never starts a push. Global ID and
+wiki-link checks run against the publication snapshot.
+
+1. Run `M-x org-museum-source-sync-now` from an edited note to review saved
+   changes. Only the current changed note is preselected. Attachments and
+   deletions require explicit selection. A draft pushed to a public Git
+   repository is public even when omitted from the site.
+2. Use `SPC` to toggle a file and `RET` to see the saved diff or attachment
+   digest. Use `g` to refresh and clear selections, or `q` to leave.
+3. Use `C-c C-c` to confirm once. The process verifies HEAD, the saved
+   digests, branch, remote and empty index, validates the selected snapshot
+   in a detached worktree, then pushes without force. A stale selection or
+   newer remote requires another review. Failures never schedule a push.
+   GitHub Actions verifies deployment separately.
+
+The CLI accepts `sync --selection -` with a reviewed JSON object on stdin.
+Keep the `base` and only approved entries in `files` from the local review,
+including `path` and `digest`. The review contains private draft diffs.
+Keep it outside the repository. Calling CLI sync without a selection fails.
+
+### Compact V2 decision declarations
+
+The author still chooses the correct option via a zero-based `answer` and
+supplies evidence for each scenario. The publisher derives omitted
+`expected` labels from the options and inherits an omitted
+`counter.condition` from the first case. Supply different conditions
+explicitly. Supplied labels must match. Keep independent expected labels
+where an option reorder must be caught. Numeric and SQL expectations
+remain mandatory. Existing declarations need no migration. Enable compact
+authoring only after the published workflow pins this parser.
+To create a compact draft, run
+`python skills/interactive-knowledge-engineering/lessons.py draft lesson.json --paired --compact`.
+No existing file is rewritten.
 
 Loading the adapter blocks legacy HTML deployment to an Actions-owned target.
 Existing org-roam/pages remains an independent source workspace. Do not use
