@@ -140,3 +140,19 @@ its original path and verified the deployed note hash against the source blob.
 Existing note-reforge and programming skill files were not modified.
 Resolution failures emit MUSEUM-URL-FAILED with their exact stage and cause;
 missing bindings and network failures never cause a replacement note to be made.
+
+### Emacs 控制正文平均值实验
+
+在 Org 空行运行 `M-x org-museum-average` 插入例表。在已有表格的数值列运行同一命令即可添加声明，再运行一次只移除声明，保留表格。
+在声明行按 `C-c C-c` 查看计算结果。此操作不保存、不联网、不执行源代码。
+
+    #+MUSEUM_INTERACTIVE: average
+    | 余额 |
+    |------|
+    |  100 |
+    |  200 |
+    | NULL |
+
+多列时在 average 后写唯一列名，例如 `#+MUSEUM_INTERACTIVE: average 余额`。
+声明紧贴表格。第一行为文字表头，正文 2–16 行，指定列允许 ±1000000 内整数或 NULL。
+NULL 不计入分母，0 计入。原有 MUSEUM_LAB 声明保持兼容。公开发布前确保 Actions 已固定到支持该关键字的引擎版本。

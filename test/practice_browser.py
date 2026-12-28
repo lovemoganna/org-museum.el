@@ -24,7 +24,9 @@ def open_table_note(page, site, catalog):
             continue
         page.goto(url, wait_until='domcontentloaded')
         expect(page.get_by_role('button', name='打开实验室')).to_be_visible()
-        if page.get_by_text('用这张表自测', exact=True).count():
+        if page.locator('.museum-table-scroll > table thead tr').evaluate_all(
+                "rows => rows.some(row => row.cells.length >= 2 && !row.closest('table').querySelector('[colspan],[rowspan]'))"):
+            expect(page.get_by_text('用这张表自测',exact=True)).to_have_count(0)
             return
     raise AssertionError("No ordinary published article offers table practice")
 
@@ -89,7 +91,7 @@ def verify(site):
         page.keyboard.press('Escape')
         expect(panel).to_have_count(0)
         expect(trigger).to_be_focused()
-        page.get_by_text('用这张表自测',exact=True).first.click()
+        trigger.click()
         panel.get_by_role('button',name='核对原文').click()
         panel.get_by_role('button',name='稍后再练').click()
         panel.get_by_role('button',name='重练标记项（1）').click()

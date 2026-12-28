@@ -3,6 +3,7 @@
 (require 'cl-lib)
 (require 'tabulated-list)
 (require 'org-museum-pipeline)
+(require 'org-museum-interactive)
 
 (defgroup org-museum-source-sync nil "Review source notes before publishing." :group 'org-museum)
 (defcustom org-museum-source-sync-root nil "Org-notes Git checkout." :type 'directory)

@@ -293,7 +293,8 @@ def inject_labs(root, engine, candidate, records):
     for record in records:
         if record["status"] != "published":
             continue
-        labs = metadata((root / record["path"]).read_text(encoding="utf-8-sig")).get("_labs", [])
+        meta = metadata((root / record["path"]).read_text(encoding="utf-8-sig"))
+        labs = meta.get("_labs", [])
         if not labs:
             continue
         versions = {lab["v"] for lab in labs}
@@ -319,15 +320,31 @@ def inject_labs(root, engine, candidate, records):
         doc = doc.replace('</head>', head + '</head>', 1)
         for lab in labs:
             anchor = lab_anchor(lab)
-            # Insert after the last paragraph of this exported leaf outline.
-            headings = list(re.finditer(fr'<h[2-6] id="{anchor}">', doc))
-            lab_require(len(headings) == 1 and f'id="lab-{anchor}"' not in doc)
-            start = headings[0].end()
-            end = re.search(r'</p>\s*</div>\s*</div>', doc[start:])
-            lab_require(end and not re.search(r'<h[1-6]\b', doc[start:start + end.start()]))
-            pos = start + end.start() + len('</p>')
+            lab_require(f'id="lab-{anchor}"' not in doc)
+            table = anchor in meta.get("_tables", {})
+            if table:
+                matches = list(re.finditer(fr'<table\b[^>]*\bclass="[^"]*\b{anchor}\b[^"]*"[^>]*>', doc))
+                if len(matches) != 1:
+                    raise Invalid(f"org: cannot locate declared table {anchor} in {record['path']}")
+                end = doc.index('</table>', matches[0].end()) + len('</table>')
+                wrapper = re.match(r'\s*</section>', doc[end:])
+                pos = end + (wrapper.end() if wrapper else 0)
+            else:
+                headings = list(re.finditer(fr'<h[2-6] id="{anchor}">', doc))
+                lab_require(len(headings) == 1)
+                start = headings[0].end()
+                end = re.search(r'</p>\s*</div>\s*</div>', doc[start:])
+                lab_require(end and not re.search(r'<h[1-6]\b', doc[start:start + end.start()]))
+                pos = start + end.start() + len('</p>')
             payload = html.escape(json.dumps(lab, ensure_ascii=False, allow_nan=False), quote=True)
             hint = '启用脚本可修改输入并运行 SQL。' if lab['v'] == 1 else '启用脚本可操作本节实验。'
+            if table:
+                total, count = lab["expected"]
+                formula = f"{total} ÷ {count}" if count else "NULL"
+                if count:
+                    value = f"{total/count:.2f}".rstrip("0").rstrip(".")
+                    formula += (" = " if total * 100 % count == 0 else " ≈ ") + value
+                hint = f'平均值为 {formula}。NULL 不计入分母，0 计入。'
             if lab["kind"] == "decision":
                 hint = html.escape(lab["expected"] + "。" + lab["data"]["evidence"] + lab["data"]["condition"])
                 hint = "<details><summary>查看参考判断</summary>" + hint + "</details>"
@@ -366,11 +383,60 @@ def install_practice(source, engine, candidate, records):
         page.write_text(page.read_text("utf-8").replace("</head>", tag + "</head>", 1), "utf-8")
 
 
+def average_table(lines, index, value, unit):
+    """Only literal Org table cells. No Babel evaluation or inferred formulas."""
+    def fail(reason):
+        raise Invalid(f"第 {index+1} 行 MUSEUM_INTERACTIVE：{reason}")
+    kind, *target = value.split(maxsplit=1)
+    if kind.lower() != "average":
+        fail("仅支持 average")
+    rows = []
+    for i in range(index+1, len(lines)):
+        line = lines[i].strip()
+        if not line.startswith("|"):
+            break
+        if re.fullmatch(r"\|[-+]+\|", line):
+            continue
+        if not line.endswith("|"):
+            fail("表格每行需要以 | 结尾")
+        rows.append([cell.strip() for cell in line[1:-1].split("|")])
+    if not 3 <= len(rows) <= 17:
+        fail("请紧接一张含表头和 2–16 行数据的 Org 表格")
+    fields, *data = rows
+    if any(len(row) != len(fields) for row in data):
+        fail("表格列数不一致")
+    if target:
+        if fields.count(target[0]) != 1:
+            fail("找不到唯一的指定列，请核对表头")
+        column = fields.index(target[0])
+    elif len(fields) == 1:
+        column = 0
+    else:
+        fail("多列表格请指定列名，如 average 余额")
+    name = fields[column]
+    if not name or len(name) > 48 or re.fullmatch(r"[+-]?\d+|NULL", name, re.I):
+        fail("请提供文字表头")
+    values = []
+    for n, row in enumerate(data, 1):
+        cell = row[column]
+        if cell.upper() == "NULL":
+            values.append(None)
+        elif re.fullmatch(r"[+-]?[0-9]{1,7}", cell) and abs(int(cell)) <= 1000000:
+            values.append(int(cell))
+        else:
+            fail(f"数据第 {n} 行须为 ±1000000 内整数或 NULL")
+    numbers = [v for v in values if v is not None]
+    return validate_general(dict(v=2, kind="average", unit=unit,
+        question=f"改变「{name}」的值，平均值和分母会怎样变化？",
+        data=dict(values=values), expected=[sum(numbers), len(numbers)]))
+
+
 def metadata(text: str):
     headers = {}
     anchor = drawer = None
     blocks = []
-    for line in text.splitlines():
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
         begin = re.match(r"\s*#\+begin_(\w+)\b", line, re.I)
         end = re.match(r"\s*#\+end_(\w+)\b", line, re.I)
         if begin:
@@ -416,6 +482,16 @@ def metadata(text: str):
                 raise Invalid(f"org: active export directive {key} is unsupported")
             if key in headers and key in {"TITLE", "WIKI_ID", "CATEGORY", "DATE", "FILETAGS", "SOURCE", "INGEST_ID"}:
                 raise Invalid(f"org: duplicate {key}")
+            if key == "MUSEUM_INTERACTIVE":
+                if not value or drawer == "properties":
+                    raise Invalid(f"第 {index+1} 行：请在表格正上方填写 #+MUSEUM_INTERACTIVE: average")
+                tables = headers.setdefault("_tables", {})
+                unit = f"table-average-{len(tables)+1}"
+                labs = headers.setdefault("_labs", [])
+                lab_require(all(lab_anchor(x) != unit for x in labs))
+                labs.append(average_table(lines, index, value, unit))
+                tables[unit] = index
+                continue
             if key == "MUSEUM_LAB":
                 lab = parse_lab(value)
                 labs = headers.setdefault("_labs", [])
@@ -672,6 +748,14 @@ def build(root: Path, engine: Path, output: Path, emacs: str):
         (source / "notes").mkdir(exist_ok=True)
         for path in (source / "notes").rglob("*.org"):
             rel = path.relative_to(source).as_posix()
+            text = path.read_text("utf-8-sig")
+            if "museum_interactive:" in text.lower():
+                lines = text.splitlines(keepends=True)
+                for unit, index in metadata(text).get("_tables", {}).items():
+                    # Only mark the isolated export copy. The original table remains readable.
+                    indent = re.match(r"[ \t]*", lines[index])[0]
+                    lines[index] = f"{indent}#+ATTR_HTML: :class {unit}\n"
+                path.write_text("".join(lines), "utf-8")
             try:
                 timestamp = int(git(root, "log", "-1", "--format=%ct", "--", rel))
                 os.utime(path, (timestamp, timestamp))
@@ -709,8 +793,8 @@ def build(root: Path, engine: Path, output: Path, emacs: str):
                 current["assets"] = list(merged.values())
                 (candidate / "assets.json").write_text(json.dumps(current, ensure_ascii=False), encoding="utf-8")
         refresh_legacy_shells(candidate, preserved)
-        inject_labs(source, engine, candidate, records)
-        install_practice(source, engine, candidate, records)
+        inject_labs(root, engine, candidate, records)
+        install_practice(root, engine, candidate, records)
         check_site(candidate, records)
         sha = git(root, "rev-parse", "HEAD")
         repository = json.loads((root / "museum.json").read_text(encoding="utf-8")).get("repository", "lovemoganna/org-notes")

@@ -121,7 +121,7 @@ const types = {rank:'窗口排名',join:'连接与金额',mean:'同币种均值'
   process:'过程推演',decision:'判断练习',relation:'关系探索',shared:'共享设备',balance:'余额核对',average:'均值实验'};
 const sessions = new Map();
 let catalog;
-export async function open(tables, selected) {
+export async function open(tables) {
   await style('library.css');
   const dialog = node('dialog'), nav = node('div'), choice = node('select');
   dialog.className = 'museum-practice';
@@ -144,7 +144,7 @@ export async function open(tables, selected) {
   const label = entry => {
     if (!entry.lab) return entry.title;
     const {kind,unit,question} = entry.lab;
-    const name = /^(section-|ddb-|prompt-)/.test(unit) ? entry.title.slice(0, 28) : unit;
+    const name = /^(section-|ddb-|prompt-|table-average-)/.test(unit) ? entry.title.slice(0, 28) : unit;
     return name + ' · ' + (question || types[kind]);
   };
   let items = [], active;
@@ -228,8 +228,7 @@ export async function open(tables, selected) {
   document.querySelector('#content').append(dialog);
   dialog.showModal();
   list();
-  if (selected) choice.selectedIndex = local.findIndex(x => x.table === selected) + (catalog || []).filter(here).length;
-  if (selected || catalog) await show();
+  if (catalog) await show();
   else {
     choice.disabled = true;
     source.hidden = true;

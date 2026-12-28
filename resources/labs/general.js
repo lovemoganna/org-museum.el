@@ -422,7 +422,8 @@ export function mount(root, lab) {
     disposers.set(root, dispose || null);
   }
   if (kind === 'process') root.addEventListener('practice-pause', () => disposers.get(root)?.());
-  const caption = /^section-/.test(unit) ? titles[kind] : titles[kind] + '　' + unit;
+  const caption = kind === 'average' && unit.startsWith('table-average-')
+    ? '平均值实验' : /^section-/.test(unit) ? titles[kind] : titles[kind] + '　' + unit;
   const body = div('lab-body gl-body', div('lab-heading', div('lab-unit', caption),
     control('重置', reset)), div('lab-question', question), area, note);
   reset();
