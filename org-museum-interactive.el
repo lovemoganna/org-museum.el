@@ -40,15 +40,16 @@
                                   (not (string-match-p "[<>[:cntrl:]]\\|[ ][ ]" f)))) fields))
       (user-error "需要两个不同的表头以及 1–16 行数据"))
     (cl-loop for row in (cdr rows)
-             for key = (car row) for value = (cadr row)
-             do (unless (= (length row) 2) (user-error "每行需要两列"))
+             for n from 1 for key = (car row) for value = (cadr row)
+             do (unless (= (length row) 2) (user-error "数据第 %d 行需要两列" n))
              do (dolist (text (if labels row (list key)))
                   (unless (and (<= 1 (length text) 32) (not (string-match-p "[<>[:cntrl:]]\\|[ ][ ]" text)))
-                    (user-error "键和标签需要 1–32 个普通字符")))
+                    (user-error "数据第 %d 行「%s」需要 1–32 个普通字符"
+                                n (if (eq text key) (car fields) (cadr fields)))))
              collect (cons (unless (equal (upcase key) "NULL") key)
                            (cond (labels value)
                                  ((equal (upcase value) "NULL") nil)
-                                 (t (org-museum--integer value (cadr fields))))))))
+                                 (t (org-museum--integer value (format "数据第 %d 行，第 2 列 %s" n (cadr fields)))))))))
 
 (defun org-museum--group-preview (rows)
   (mapconcat
@@ -113,10 +114,11 @@
       (user-error "需要唯一文字表头。多列时请指定列名，例如 average 余额"))
     (unless (<= (if threshold 2 3) (length rows) 17)
       (user-error "需要表头和 %d–16 行数据" (if threshold 1 2)))
-    (dolist (row (cdr rows))
-      (unless (= (length row) (length names)) (user-error "表格列数不一致"))
+    (cl-loop for row in (cdr rows) for n from 1 do
+      (unless (= (length row) (length names)) (user-error "数据第 %d 行应有 %d 列" n (length names)))
       (let* ((cell (nth index row))
-             (value (unless (equal (upcase cell) "NULL") (org-museum--integer cell name))))
+             (value (unless (equal (upcase cell) "NULL")
+                      (org-museum--integer cell (format "数据第 %d 行，第 %d 列 %s" n (1+ index) name)))))
         (push value values)
         (when value
           (cl-incf sum value)
@@ -172,8 +174,127 @@
     ("分组统计  group" . "group") ("关联两表  join" . "join") ("条件判断  condition" . "condition")))
 
 (defun org-museum--choose-table ()
-  (cdr (assoc (completing-read "选择实验：" org-museum--table-choices nil t)
-              org-museum--table-choices)))
+  (or (cdr (assoc (completing-read "选择实验：" org-museum--table-choices nil t)
+                  org-museum--table-choices))
+      (user-error "未选择实验")))
+
+(defun org-museum--table-marker ()
+  "Find the declaration from either side of a join."
+  (save-excursion
+    (beginning-of-line)
+    (cond
+     ((looking-at org-museum--interactive-keyword) (point))
+     ((org-at-table-p)
+      (goto-char (org-table-begin))
+      (when (zerop (forward-line -1))
+        (cond
+         ((looking-at org-museum--interactive-keyword) (point))
+         ((looking-at "[ \t]*$")
+          (skip-chars-backward " \t\n")
+          (when (org-at-table-p)
+            (goto-char (org-table-begin))
+            (when (and (zerop (forward-line -1))
+                       (looking-at org-museum--interactive-keyword)
+                       (equal (downcase (match-string 1)) "join"))
+              (point))))))))))
+
+(defconst org-museum--preview-script
+  (expand-file-name "tools/preview_table.py"
+                    (file-name-directory (or load-file-name buffer-file-name))))
+(defvar org-museum--preview-process nil)
+
+(defun org-museum--serve-table (text)
+  (with-temp-buffer
+    (let* ((proc (make-process
+                  :name "museum-table" :buffer (current-buffer) :noquery t
+                  :connection-type 'pipe :coding 'utf-8-unix :sentinel #'ignore
+                  :command (list (or (bound-and-true-p org-museum-source-sync-python) "python")
+                                 "-X" "utf8" org-museum--preview-script)))
+           (deadline (+ 5 (float-time))) url)
+      (unwind-protect
+          (progn
+            (process-send-string proc text)
+            (process-send-eof proc)
+            (while (and (process-live-p proc) (< (float-time) deadline)
+                        (not (string-search "\n" (buffer-string))))
+              (accept-process-output proc 0.1))
+            (setq url (string-trim (buffer-string)))
+            (unless (and (process-live-p proc)
+                         (string-match-p (rx string-start "http://127.0.0.1:" (+ digit) "/"
+                                             (+ (any alnum "-_")) string-end) url))
+              (user-error "预览失败：%s" (if (string-empty-p url) "检查 Python 或启动超时" url)))
+            (set-process-buffer proc nil)
+            (when (process-live-p org-museum--preview-process)
+              (delete-process org-museum--preview-process))
+            (setq org-museum--preview-process proc)
+            url)
+        (unless (eq proc org-museum--preview-process) (delete-process proc))))))
+
+;;;###autoload
+(defun org-museum-interactive-preview ()
+  "在浏览器预览当前表格实验，包含尚未保存的修改。"
+  (interactive)
+  (unless (and (derived-mode-p 'org-mode)
+               (not (org-in-block-p '("src" "example" "export" "comment"))))
+    (user-error "请在 Org 正文中操作"))
+  (save-excursion
+    (let* ((case-fold-search t)
+           (start (or (org-museum--table-marker) (user-error "请将光标放在实验声明或表格中"))))
+      (goto-char start)
+      (org-museum--interactive-preview)
+      (let ((join (looking-at "[ \t]*#\\+MUSEUM_INTERACTIVE:[ \t]+join")))
+        (forward-line)
+        (goto-char (org-table-end))
+        (when join
+          (skip-chars-forward " \t\n")
+          (goto-char (org-table-end)))
+        (browse-url (org-museum--serve-table (buffer-substring-no-properties start (point))))))))
+
+(defun org-museum--edit-table (kind old)
+  "Validate before replacing only the declaration."
+  (let ((result
+         (save-excursion
+           (forward-line)
+           (unless (org-at-table-p) (user-error "声明下一行需要表格"))
+           (if (member kind '("group" "join"))
+               (org-museum--interactive-table kind nil)
+             (let* ((names (car (org-museum--literal-rows)))
+                    (field (and (cdr names)
+                                (completing-read "计算列：" names nil t nil nil
+                                                 (car (member (cdr old) names)))))
+                    (limit (when (equal kind "condition")
+                             (org-museum--integer
+                              (read-string "阈值：" nil nil (or (car old) "60")) "阈值"))))
+               (org-museum--numeric-table kind field limit))))))
+    (back-to-indentation)
+    (atomic-change-group
+      (delete-region (point) (line-end-position))
+      (insert "#+MUSEUM_INTERACTIVE: " kind (car result)))
+    (message "%s" (cdr result))))
+
+(defun org-museum--manage-table (start)
+  (save-excursion
+    (goto-char start)
+    (looking-at org-museum--interactive-keyword)
+    (let* ((kind (downcase (match-string 1)))
+           (args (string-trim (or (match-string 2) "")))
+           (old (if (and (equal kind "condition")
+                         (string-match "^\\([^ \t]+\\)[ \t]*" args))
+                    (cons (match-string 1 args) (substring args (match-end 0)))
+                  (cons nil args)))
+           (params (or (equal kind "condition")
+                       (and (not (member kind '("group" "join")))
+                            (save-excursion (forward-line)
+                                            (and (org-at-table-p)
+                                                 (search-forward "|" (line-end-position) t 3))))))
+           (items (append '("预览当前实验" "切换组件") (when params '("修改参数"))
+                          '("立即复算" "移除实验"))))
+      (pcase (completing-read "当前实验：" items nil t nil nil (car items))
+        ("预览当前实验" (org-museum-interactive-preview))
+        ("立即复算" (org-museum--interactive-preview))
+        ("移除实验" (org-museum-interactive kind))
+        ("切换组件" (org-museum--edit-table (org-museum--choose-table) old))
+        ("修改参数" (org-museum--edit-table kind old))))))
 
 ;;;###autoload
 (defun org-museum-average ()
@@ -182,14 +303,19 @@
   (org-museum-interactive "average"))
 
 ;;;###autoload
-(defun org-museum-interactive (&optional kind)
-  "为当前表格添加实验，已有声明时移除。空行插入例表，声明行按 C-c C-c 复算。"
-  (interactive)
+(defun org-museum-interactive (&optional kind manage)
+  "为当前表格添加实验，已有声明时管理。空行插入例表，声明行按 C-c C-c 复算。"
+  (interactive (list nil t))
   (unless (derived-mode-p 'org-mode) (user-error "请在 Org 笔记中操作"))
   (when (org-in-block-p '("src" "example" "export" "comment"))
     (user-error "请在代码块外操作"))
   (when (and kind (not (rassoc kind org-museum--table-choices))) (user-error "未知实验"))
-  (let ((case-fold-search t))
+  (let* ((case-fold-search t)
+         (start (and manage (org-museum--table-marker))))
+    (if start (org-museum--manage-table start)
+      (org-museum--insert-or-remove-table kind))))
+
+(defun org-museum--insert-or-remove-table (kind)
     (atomic-change-group
       (cond
        ((save-excursion (beginning-of-line) (looking-at org-museum--interactive-keyword))
@@ -228,7 +354,7 @@
           (forward-line 3))
         (skip-chars-forward "| ")
         (message "直接修改数字，在声明行按 C-c C-c 复算"))
-       (t (user-error "请将光标放在数值列、声明行或空行"))))))
+       (t (user-error "请将光标放在数值列、声明行或空行")))))
 
 (provide 'org-museum-interactive)
 ;;; org-museum-interactive.el ends here

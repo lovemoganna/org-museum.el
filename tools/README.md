@@ -143,7 +143,12 @@ missing bindings and network failures never cause a replacement note to be made.
 
 ### Emacs 控制正文表格实验
 
-在 Org 空行运行 `M-x org-museum-interactive`，选择平均值、列统计或并列排名，插入例表。在已有表格的数值列运行同一命令即可添加声明，再运行一次只移除声明，保留表格。
+在 Org 空行运行 `M-x org-museum-interactive`，从六种实验里选择并插入例表。在已有表格的数值列运行即可添加声明。分组或关联使用整张两列表，关联从左表启用。
+
+在声明行或表格内再次运行同一命令，可预览、复算、切换组件或移除实验。多列表可更换计算列，条件判断可修改阈值。切换只改声明，移除保留原表，JOIN 的右表也能打开菜单。
+
+`M-x org-museum-interactive-preview` 直接预览当前实验，包含未保存的表格修改。使用 `org-museum-source-sync-python` 指定的 Python，默认 python。预览仅在本机 127.0.0.1 提供，10 分钟后或下一次成功启动预览时停止旧服务。浏览器里的操作不会写回 Org，修改源表后请重新预览。
+
 在声明行按 `C-c C-c` 查看计算结果。此操作不保存、不联网、不执行源代码。
 
     #+MUSEUM_INTERACTIVE: average

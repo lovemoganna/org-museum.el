@@ -112,3 +112,59 @@
     (search-backward "90")
     (org-museum-interactive "condition")
     (should (string-prefix-p "#+MUSEUM_INTERACTIVE: condition 60 成绩\n" (buffer-string)))))
+
+(ert-deftest museum-manage-experiment-in-place ()
+  (with-temp-buffer
+    (org-mode)
+    (let ((table "|甲|乙|\n|1|2|\n|3|4|\n")
+          (answers '("切换组件" "条件判断  condition" "乙" "修改参数" "甲" "移除实验"))
+          (limits '("0" "-2")))
+      (insert "#+MUSEUM_INTERACTIVE: average 甲\n" table)
+      (search-backward "4")
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) (pop answers)))
+                ((symbol-function 'read-string) (lambda (&rest _) (pop limits))))
+        (call-interactively #'org-museum-interactive)
+        (should (equal (buffer-string) (concat "#+MUSEUM_INTERACTIVE: condition 0 乙\n" table)))
+        (call-interactively #'org-museum-interactive)
+        (should (equal (buffer-string) (concat "#+MUSEUM_INTERACTIVE: condition -2 甲\n" table)))
+        (call-interactively #'org-museum-interactive)
+        (should (equal (buffer-string) table))))))
+
+(ert-deftest museum-invalid-switch-preserves-source ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "#+MUSEUM_INTERACTIVE: group\n|组|值|\n|A|1|\n|B|错|")
+    (goto-char 1)
+    (let ((before (buffer-string)))
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "值")))
+        (should (string-match-p "数据第 2 行，第 2 列 值"
+                                (error-message-string
+                                 (should-error (org-museum--edit-table "rank" nil)
+                                               :type 'user-error)))))
+      (should (equal before (buffer-string))))))
+
+(ert-deftest museum-preview-join-isolated ()
+  (with-temp-buffer
+    (org-mode)
+    (let ((pair "#+MUSEUM_INTERACTIVE: join\n|键|金额|\n|A|9|\n\n|键|标签|\n|A|甲|\n")
+          captured)
+      (insert "private\n" pair "\n* private\n")
+      (search-backward "甲")
+      (cl-letf (((symbol-function 'browse-url) #'ignore)
+                ((symbol-function 'org-museum--serve-table) (lambda (s) (setq captured s))))
+        (org-museum-interactive-preview)
+        (should (equal pair captured))))))
+
+(ert-deftest museum-preview-local-server ()
+  (let (org-museum--preview-process)
+    (unwind-protect
+        (let* ((url (org-museum--serve-table "#+MUSEUM_INTERACTIVE: average\n|金额|\n|1|\n|2|\n"))
+               (page (url-retrieve-synchronously url t t 5)))
+          (unwind-protect
+              (with-current-buffer page
+                (goto-char 1)
+                (should (search-forward "data-museum-lab=\"{&quot;" nil t))
+                (should (search-forward "table-average-1" nil t)))
+            (when page (kill-buffer page))))
+      (when (process-live-p org-museum--preview-process)
+        (delete-process org-museum--preview-process)))))
