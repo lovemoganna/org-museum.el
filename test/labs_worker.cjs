@@ -89,6 +89,20 @@ async function testDeadlines() {
   for (const q of ["SELECT * FROM 'https://example.invalid/test.csv'", "SELECT * FROM read_csv('a')",
     "SELECT 1; DELETE FROM orders", "INSTALL httpfs", "SELECT * FROM 'local.csv'"])
     assert.ok((await run(q,null)).error,q);
+  const inline = sql => run(sql, null);
+  assert.deepEqual((await inline("-- 示例\nSELECT 'a--b', 'don''t', 3; -- 完整行")).rows,
+                   [['a--b', "don't", 3]]);
+  assert.deepEqual((await inline("SELECT dept, SUM(salary) AS total FROM (VALUES ('A',1), ('A',2)) t(dept,salary) GROUP BY dept")).rows,
+                   [['A',3]]);
+  assert.deepEqual((await inline('SELECT * FROM range(1, 4)')).rows,[[1],[2],[3]]);
+  assert.deepEqual((await inline('SELECT weighted_avg(x,w) FROM (VALUES (1,1),(4,2)) t(x,w)')).rows,[[3]]);
+  for (const q of ['SELECT 1; -- comment\nDELETE FROM orders', 'SELECT /* test */ 1',
+    'SELECT * FROM range(1000000)', 'SELECT generate_series(0,10000)',
+    "SELECT lpad('7', 100000, '0')", "SELECT format('{:100000}', 1)",
+    "-- example\nSELECT * FROM read_csv('https://example.invalid/data.csv')",
+    "SELECT * INTO x FROM (VALUES(1))", "WITH RECURSIVE t AS (SELECT 1) SELECT * FROM t"])
+    assert.ok((await inline(q)).error, q);
+  console.log('inline: 4 query results and 9 boundary cases passed');
   const join = ' FROM orders AS o LEFT JOIN tags AS t ON o.k = t.k ORDER BY o.id';
   assert.deepEqual((await run('SELECT o.id, t.id' + join,data)).rows,[['A','X'],['B',null]]);
   assert.deepEqual(await run('SELECT id FROM orders WHERE 0;'), {columns:['id'],rows:[]});

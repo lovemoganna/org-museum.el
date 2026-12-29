@@ -59,3 +59,11 @@ python -m http.server 19835 --bind 127.0.0.1 --directory ../lab-preview-v2
 
 「编辑」开启当前块的临时草稿。「格式化」按 DuckDB 方言排版，也可直接从原文进入草稿。复制和运行使用当前内容，Ctrl+Enter 或 ⌘+Enter 可运行。再修改时清除旧结果。重置恢复原文，刷新会丢弃草稿，不写入 Org。格式化不执行 SQL，也不会提前加载 Wasm。执行仍受原有只读词表及资源限制。
 在 tools/duck-ui 执行 `npm ci --ignore-scripts` 后，`npm run formatter` 可从锁定的依赖重建 resources/labs/formatter.js。
+
+### 只读查询兼容性审查
+
+在发布器目录运行 `python tools/audit_sql.py SITE OUTPUT.json`。SITE 是已构建站点，输出会包含 SQL 原文，请放在站点之外。需要 Python Playwright 和 Chromium，可用 MUSEUM_TEST_CHROMIUM 指定浏览器。默认使用当前发布器的 resources/labs，使用 `--assets SITE/resources/labs` 可测试对应产物。
+
+工具仅在本地手动运行，浏览器拦截请求并只提供可信的 Worker 和同源 DuckDB 文件。每块 SQL 经过与页面一致的校验，单条限时五秒。批量测量复用只读内存连接，不绑定样本表，不记录返回的单元格。成功仅说明可以返回结果，需另行验证预期值。网页仍为每次点击创建独立 Worker。
+
+正文允许 SQL 字符串外的行注释和有限的 DuckDB 函数，限制序列参数、填充长度及格式字符串。原有实验编辑器保留独立的受限词表。多语句、递归、文件与外部扩展仍不支持。
