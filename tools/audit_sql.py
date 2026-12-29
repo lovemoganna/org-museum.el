@@ -4,10 +4,42 @@ import html
 import json
 import os
 import re
+import threading
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from collections import Counter
 from playwright.sync_api import sync_playwright
 from museum_pipeline import SQL_BLOCK, sample_database
+
+
+@contextmanager
+def local_wasm(path):
+    # Avoid copying a large base64 payload over Playwright for each fresh worker.
+    wasm = path.read_bytes()
+
+    class WasmHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != '/duckdb-mvp.wasm':
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/wasm')
+            self.send_header('Content-Length', str(len(wasm)))
+            self.end_headers()
+            self.wfile.write(wasm)
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), WasmHandler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f'http://127.0.0.1:{server.server_port}/'
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 def audit(site, assets):
@@ -21,11 +53,10 @@ def audit(site, assets):
             group = binding[1] if binding else None
             samples.append(dict(dataset=group, page=page.relative_to(site).as_posix(), block=index,
                                 sql=html.unescape(block[3])))
-    with sync_playwright() as pw:
+    with local_wasm(assets / 'duckdb-mvp.wasm') as origin, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv('MUSEUM_TEST_CHROMIUM') or None)
         page = browser.new_page()
-        origin = 'http://127.0.0.1/'
-        files = {origin + name: assets / name for name in ('worker.js', 'duckdb.js', 'duckdb-mvp.wasm')}
+        files = {origin + name: assets / name for name in ('worker.js', 'duckdb.js')}
         def intercept(route):
             url = route.request.url
             if url == origin:
@@ -34,6 +65,8 @@ def audit(site, assets):
                 path = assets / 'datasets.json'
                 route.fulfill(content_type='application/json', body=path.read_bytes() if path.exists()
                               else sample_database(assets.parents[1]))
+            elif url == origin + 'duckdb-mvp.wasm':
+                route.continue_()
             elif url in files:
                 route.fulfill(path=files[url])
             else:
@@ -61,8 +94,11 @@ def audit(site, assets):
             }
             try {
               const r=await ask({sql,data:dataset ? {museumDataset:dataset} : null},5000);
-              rows[index] = (r.error ? {error:r.error.split('\\n')[0],line:r.line} :
+              if (!r.error && r.results) {
+                rows[index] = {steps:r.results.map(s=>({label:s.label,count:s.rows?.length,columns:s.columns?.length}))};
+              } else rows[index] = (r.error ? {error:r.error.split('\\n')[0],line:r.line} :
                         {count:r.rows.length,columns:r.columns.length});
+              if (r.results || (r.error && /\\bcreate\\b/i.test(sql))) {worker.terminate();worker=null;}
             } catch(e) {
               if(e.message!=='timeout') throw e;
               rows[index] = {error:'timeout'};

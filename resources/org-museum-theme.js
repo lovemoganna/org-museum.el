@@ -14,7 +14,7 @@
     run.type = 'button';
     run.className = 'code-copy-btn code-run-btn';
     run.textContent = '运行';
-    run.title = '用 DuckDB-Wasm 在浏览器中执行单条只读 SQL';
+    run.title = '用 DuckDB-Wasm 运行查询或临时表脚本，关闭后不保留数据';
     run.setAttribute('aria-label', '运行 SQL');
     pre.classList.add('museum-runnable');
     copy.after(run);
@@ -146,31 +146,48 @@
       var controller = active = new AbortController();
       run.textContent = '停止';
       run.setAttribute('aria-label','停止运行 SQL');
+      function showSteps(steps, multiple) {
+        steps.forEach(function (step) {
+          if (multiple) {
+            var label = document.createElement('div');
+            label.className = 'museum-query-step';
+            label.textContent = '第 ' + step.index + ' 条 · ' + step.label +
+              (step.rows ? ' · ' + step.rows.length + ' 行' : ' · 已执行');
+            panel.append(label);
+          }
+          if (!step.rows) return;
+          var table = document.createElement('table');
+          function addRow(group, values, tag) {
+            var row = group.insertRow();
+            values.forEach(function (value) {
+              var cell = document.createElement(tag);
+              cell.textContent = value === null ? 'NULL' : String(value);
+              if (tag === 'th') cell.scope = 'col';
+              row.append(cell);
+            });
+          }
+          addRow(table.createTHead(), step.columns, 'th');
+          var body = table.createTBody();
+          step.rows.forEach(function (row) { addRow(body, row, 'td'); });
+          var scroll = document.createElement('div');
+          scroll.className = 'museum-query-grid';
+          scroll.append(table);
+          panel.append(scroll);
+        });
+      }
       try {
         var module = await import(sqlModule);
         var group = pre.dataset.museumDataset;
         var result = await module.execute(currentSql(), group ? {museumDataset:group} : null, function () {
           status.textContent = 'DuckDB-Wasm 正在执行…';
         }, controller.signal);
-        var table = document.createElement('table');
-        function addRow(group, values, tag) {
-          var row = group.insertRow();
-          values.forEach(function (value) {
-            var cell = document.createElement(tag);
-            cell.textContent = value === null ? 'NULL' : String(value);
-            if (tag === 'th') cell.scope = 'col';
-            row.append(cell);
-          });
-        }
-        addRow(table.createTHead(), result.columns, 'th');
-        var body = table.createTBody();
-        result.rows.forEach(function (row) { addRow(body, row, 'td'); });
-        var scroll = document.createElement('div');
-        scroll.className = 'museum-query-grid';
-        scroll.append(table);
-        panel.append(scroll);
-        status.textContent = 'DuckDB-Wasm · ' + result.rows.length + ' 行' + (group ? ' · 示例数据 ' + group : '');
+        var steps = result.results || [result];
+        showSteps(steps, !!result.results);
+        status.textContent = 'DuckDB-Wasm · ' +
+          (result.results ? steps.length + ' 条语句 · 数据不保存' : result.rows.length + ' 行') +
+          (group ? ' · 示例数据 ' + group : '');
       } catch (error) {
+        if (error.results) showSteps(error.results, true);
         status.textContent = controller.signal.aborted ? '已停止运行' :
           '未能运行 · ' + (error.line ? '第 ' + error.line + ' 行 · ' : '') + error.message;
       } finally {

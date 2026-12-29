@@ -69,7 +69,7 @@ function boundedExamples(sql, core, fail) {
 }
 
 const sampleWords = new Set(`
-SIGNUP_DATE E REGEXP_FULL_MATCH TO_TIMESTAMP TIMEZONE
+HOUR MINUTE EXAMPLE MI RAW_CHECKIN PARSED_AT STRPTIME HOUR_START PARAMS NOW UID_TYPE SNAPSHOT_DATE ACCEPTED REMAINING ROLLED_BACK_SALARY COMMITTED_SALARY SIGNUP_DATE E REGEXP_FULL_MATCH TO_TIMESTAMP TIMEZONE
 ACCOUNT_COUNT ALL_SHARE AMOUNTS APPROX_N APPROX_P90 AT_LEAST_TARGET AT_MOST_TARGET AVERAGE
 BASE10_LOG BLOCKED_ID BOUNDARIES BUCKET BUCKET_START CD CHANGE_AMOUNT CHANGE_RATE
 CHECKIN_DATE CLASSES CLASS_ID CLEAN_NAME CLOCK_TEXT CODE_OK COMPACT_NAME CONCAT_WS
@@ -122,7 +122,97 @@ async function seed(group) {
   loadedGroup = group;
 }
 
-function checked(query, inline, group) {
+// Split only outside literal strings and line comments. Never pass a raw batch
+// to DuckDB. Keep source lines so a failure points back into the editable block.
+function statements(source) {
+  if (source.length > 12000) throw Error('代码块不能超过 12000 个字符。');
+  const input = uncomment(source);
+  const parts = [];
+  let start = 0;
+  function add(end) {
+    const text = input.slice(start, end);
+    if (text.trim()) {
+      const line = input.slice(0, start + text.search(/\S/)).split(/\r\n?|\n/).length;
+      parts.push({sql:text.trim(), line, index:parts.length + 1});
+    }
+    start = end + 1;
+  }
+  for (const token of input.matchAll(/'(?:''|[^'\r\n])*'|;|'/g)) {
+    if (token[0] === "'") {
+      const line = input.slice(0, token.index).split(/\r\n?|\n/).length;
+      throw Object.assign(Error('第 ' + (parts.length+1) + ' 条 · 请检查字符串引号，不支持跨行字符串。'), {line});
+    }
+    if (token[0] === ';') add(token.index);
+  }
+  add(input.length);
+  if (!parts.length || parts.length > 12) throw Error('每次可运行 1 至 12 条语句。');
+  return parts;
+}
+
+// Only objects declared earlier in this same block can be modified. No schema
+// paths, quoted identifiers, persistent objects, settings or external adapters.
+function scriptStep(part, state, group) {
+  const {sql} = part;
+  const core = sql.replace(/'(?:''|[^'\r\n]){0,128}'/g, "'?'").toLowerCase();
+  const verb = core.split(/\s+/)[0];
+  if (/^(select|with|values|pivot|unpivot)\b/.test(core)) {
+    return {query:checked(sql, true, group, state.names), label:verb.toUpperCase()};
+  }
+  if (sql.length > 3000 || /[^\w\s.,:()=<>!+*/%'-]|--|\/\*|\d{100}/.test(core.replaceAll("'?'", ' ')) ||
+      core.replaceAll("'?'", ' ').includes("'"))
+    throw Error('脚本包含不支持的符号或过长的语句。');
+  if (/^create\s+(?:temp(?:orary)?\s+)?macro\b/.test(core))
+    throw Error('离线示例暂不支持创建宏。');
+  const create = /^create\s+(?:temp(?:orary)?\s+)?(table|view)\s+([a-z_]\w*)\b/.exec(core);
+  if (create) {
+    const [,kind,name] = create;
+    if (!/^(?:demo_[a-z_]{1,32}|t|v|tt|tv|tmp_[a-z_]{1,32})$/.test(name) ||
+        state.names.has(name) || /^demo_(employees|events|dirty|salary_history|nested)$/.test(name))
+      throw Error('请为本段临时表或视图使用独立的 demo_ 或 tmp_ 名称。');
+    const body = sql.slice(create[0].length).trim();
+    const as = /^as\s+([\s\S]+)$/i.exec(body);
+    if (as) checked(as[1], true, group, state.names);
+    else if (kind !== 'table' || !/^\([\w\s(),>=]+\)$/.test(body) ||
+             body.match(/\w+/g)?.some(w => !/^(id|name|v|salary|dept|employee_code|snapshot_date|amount|integer|varchar|date|primary|key|not|null|unique|check|0)$/i.test(w)))
+      throw Error('只支持简单的临时表定义或 AS 查询。');
+    state.names.add(name);
+    return {command:'CREATE TEMP ' + kind + ' ' + name + ' ' + body, label:'CREATE ' + kind.toUpperCase()};
+  }
+  if (/^(begin(?:\s+transaction)?|commit|rollback)$/.test(core)) {
+    if (Boolean(state.transaction) === (verb === 'begin'))
+      throw Error('请成对使用 BEGIN 和 COMMIT 或 ROLLBACK。');
+    if (verb === 'rollback') state.names = state.transaction;
+    state.transaction = verb === 'begin' ? new Set(state.names) : null;
+    return {command:sql, label:verb.toUpperCase()};
+  }
+  const target = /^(insert\s+into|update|delete\s+from|truncate(?:\s+table)?|drop\s+table|alter\s+table|describe|merge\s+into)\s+([a-z_]\w*)\b(?!\s*\.)/.exec(core);
+  if (!target || !state.names.has(target[2]))
+    throw Error('仅支持查询和本段创建的临时表操作，不能访问文件、挂载数据库或加载扩展。');
+  const rest = core.slice(target[0].length).trim();
+  if (verb === 'describe' && !rest) return {query:sql, label:'DESCRIBE'};
+  if (verb === 'drop' && !rest) state.names.delete(target[2]);
+  // DML is a separate, narrower vocabulary than the SELECT allowlist.
+  const allowed = /^(id|v|salary|dept|name|employee_code|snapshot_date|amount|active|boolean|true|integer|default|add|column|drop|set|where|values|null|on|conflict|do|update|excluded|as|t|s|using|when|matched|then|not|insert|select|date|from|demo_employees|lpad|varchar)$/;
+  if (verb === 'describe' || (['drop','truncate'].includes(verb) && rest) ||
+      (rest.match(/[a-z_]\w*/g) || []).some(w => !allowed.test(w)) ||
+      /\bfrom\b(?!\s+demo_employees\b)/.test(rest) ||
+      (/\bselect\b/.test(rest) && !['insert','merge'].includes(verb)))
+    throw Error('此临时表操作超出示例范围。');
+  boundedExamples(sql, sql.replace(/'(?:''|[^'\r\n])*'/g, v => ' '.repeat(v.length)),
+                  message => { throw Error(message); });
+  return {command:sql, label:verb.toUpperCase()};
+}
+
+function atStep(error, part, multiple) {
+  if (!multiple && !error.line) return error;
+  const line = part.line + (error.line || 1) - 1;
+  const detail = String(error.message || error);
+  const message = detail.includes('_setThrew') ?
+    '离线 DuckDB 无法执行该查询，请检查表名、函数和日期时区支持。' : detail;
+  return Object.assign(Error((multiple ? '第 ' + part.index + ' 条 · ' : '') + message), {line});
+}
+
+function checked(query, inline, group, names = new Set()) {
   if (query.length > 12000) throw Error('代码块过长，请只保留一条查询。');
   if (inline) query = uncomment(query);
   const sql = query.trimEnd().replace(/;$/, '');
@@ -146,7 +236,7 @@ function checked(query, inline, group) {
       throw Error('不支持写入。');
     if (/\bwith\s+recursive\b/i.test(core))
       throw Error('浏览器只支持非递归查询。');
-    if (!group && (/\bfrom\s+(demo_\w+|main\b|users\b|students\b|customers\b|transactions\b|order_stage_history\b)/i.test(core)
+    if (!group && !names.size && (/\bfrom\s+(demo_\w+|main\b|users\b|students\b|customers\b|transactions\b|order_stage_history\b)/i.test(core)
         || (/^\s*select\b/i.test(core) && /\bfrom\s+account\b/i.test(core))))
       throw Error('本段依赖尚未装载的示例表，请使用含 VALUES 的独立查询。');
   }
@@ -157,7 +247,7 @@ function checked(query, inline, group) {
   if (invalid >= 0) fail(inline ? '不支持该符号或块注释，请使用单条查询。' : '仅支持单条只读查询，不能包含注释或其他语句。', invalid);
   if ((core.match(/\bselect\b/gi) || []).length > 4) throw Error('查询最多可包含 4 个 SELECT。');
   for (const match of core.matchAll(/[a-z_]\w*/gi))
-    if (!words.has(match[0].toUpperCase()) && !(group && sampleWords.has(match[0].toUpperCase())) && !(inline && examples.has(match[0].toUpperCase()))) fail('实验不支持该名称或函数：' + match[0], match.index);
+    if (!names.has(match[0].toLowerCase()) && !words.has(match[0].toUpperCase()) && !(group && sampleWords.has(match[0].toUpperCase())) && !(inline && examples.has(match[0].toUpperCase()))) fail('实验不支持该名称或函数：' + match[0], match.index);
   return sql;
 }
 
@@ -185,7 +275,16 @@ self.onmessage = async ({data:{prepare,sql,data}}) => {
       return;
     }
     const group = data?.museumDataset;
-    const query = checked(sql, data == null || !!group, group);
+    const inline = data == null || !!group;
+    const parts = inline ? statements(sql) : [{sql,line:1,index:1}];
+    const multiple = parts.length > 1;
+    const state = {names:new Set(), transaction:false};
+    const plan = parts.map(part => {
+      try {
+        return multiple ? scriptStep(part, state, group) : {query:checked(part.sql, inline, group)};
+      } catch (e) { throw atStep(e, part, multiple); }
+    });
+    if (state.transaction) throw Error('请用 COMMIT 或 ROLLBACK 结束事务。');
     if (group) await seed(group);
     for (const [name, schema] of Object.entries(schemas)) {
       if (!data || !Object.hasOwn(data, name)) continue;
@@ -195,19 +294,36 @@ self.onmessage = async ({data:{prepare,sql,data}}) => {
       try { for (const row of data[name]) insert.query(...row); }
       finally { insert.close(); }
     }
-    const result = connection.query('SELECT * FROM (' + query + ') AS museum_result LIMIT 151');
-    const fields = result.schema.fields;
-    if (fields.length > 16) throw Error('请将结果限制在 16 列内。');
-    if (result.numRows > 150) throw Error('结果超过 150 行，请添加 LIMIT。');
-    const vectors = fields.map((_,i) => result.getChildAt(i));
-    const rows = Array.from({length:result.numRows}, (_,i) =>
-      vectors.map((v,j) => scalar(v.get(i), fields[j].type)));
-    self.postMessage({columns:fields.map(f => f.name), rows});
+    const results = [];
+    plan.forEach(({query, command, label}, i) => {
+      try {
+        if (command) connection.query(command);
+        const table = query ? readTable(query) : {};
+        results.push(multiple ? {index:i+1, line:parts[i].line, label, ...table} : table);
+      } catch (e) {
+        const failure = atStep(e, parts[i], multiple);
+        if (results.length) failure.results = results;
+        throw failure;
+      }
+    });
+    self.postMessage(multiple ? {results} : results[0]);
   } catch (error) {
     const detail = String(error.message || error);
     const message = {error: detail.includes('_setThrew')
       ? '离线 DuckDB 无法执行该查询，请检查表名、函数和日期时区支持。' : detail};
     if (error.line) message.line = error.line;
+    if (error.results) message.results = error.results;
     self.postMessage(message);
   }
 };
+
+function readTable(query) {
+  const result = connection.query('SELECT * FROM (' + query + ') AS museum_result LIMIT 151');
+  const fields = result.schema.fields;
+  if (fields.length > 16) throw Error('请将结果限制在 16 列内。');
+  if (result.numRows > 150) throw Error('结果超过 150 行，请添加 LIMIT。');
+  const vectors = fields.map((_,i) => result.getChildAt(i));
+  const rows = Array.from({length:result.numRows}, (_,i) =>
+    vectors.map((v,j) => scalar(v.get(i), fields[j].type)));
+  return {columns:fields.map(f => f.name), rows};
+}

@@ -420,7 +420,16 @@ def sample_database(engine):
 def sql_dataset(sql):
     # Conservative inference only. Never turn user SQL into a resource path.
     core = re.sub(r"'(?:''|[^'])*'|--[^\n]*|/\*.*?\*/", " ", sql, flags=re.S).strip().lower()
-    if not re.match(r"(select|with|pivot|unpivot)\b", core) or ";" in core.rstrip(";"):
+    if ";" in core.rstrip(";"):
+        parts = [part.strip() for part in core.split(";") if part.strip()]
+        if any(not re.match(r"(select|with|values|pivot|unpivot|create|insert|begin|rollback|commit|alter|truncate|drop|merge|describe|update|delete)\b", part)
+               or re.match(r"(?:delete\s+from|update)\s+(?!demo_|t\b|tt\b|tmp_)\w+", part)
+               for part in parts):
+            return None
+        groups = {sql_dataset(part) for part in parts}
+        groups.discard(None)
+        return next(iter(groups)) if len(groups) == 1 else None
+    if not re.match(r"(select|with|pivot|unpivot|create\s+(?:temp\s+)?(?:table|view)|insert\s+into)\b", core):
         return None
     local = set(re.findall(r"(?:\bwith|,)\s*(\w+)\s*(?:\([^()]*\)\s*)?as\s*\(", core))
     groups = set()

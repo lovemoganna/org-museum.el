@@ -12,6 +12,9 @@ class SqlSamples(unittest.TestCase):
     def test_inference(self):
         for table, group in m.TABLE_GROUP.items():
             self.assertEqual(m.sql_dataset(f"SELECT * FROM main.{table}"), group)
+        self.assertEqual(m.sql_dataset("CREATE TEMP TABLE demo_t AS SELECT * FROM demo_employees; SELECT * FROM demo_t"), "employees")
+        self.assertEqual(m.sql_dataset("SELECT 'x;y'; SELECT * FROM main.users"), "fiat")
+        self.assertIsNone(m.sql_dataset("SELECT * FROM users; SELECT * FROM account"))
         for query in (
             "WITH account(id) AS (VALUES(1)) SELECT * FROM account",
             "SELECT 'from users' -- FROM demo_events",

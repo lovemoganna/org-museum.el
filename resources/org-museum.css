@@ -17503,6 +17503,12 @@ pre.org-museum-code-block.museum-runnable {
   font: inherit;
   cursor: pointer;
 }
+.museum-query-step {
+  padding: .35em .9em;
+  color: var(--museum-text-muted);
+  font-size: 13px;
+}
+.museum-query-grid + .museum-query-step { margin-top: .75em; }
 .museum-query-grid { overflow: auto; max-height: 22rem; }
 .museum-query-grid table { margin: 0; width: 100%; font: 13px/1.6 var(--font-code); }
 .museum-query-grid :is(th, td) { text-align: left; white-space: pre; padding: .55em 1em; }

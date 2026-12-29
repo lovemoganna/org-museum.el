@@ -22,7 +22,27 @@ SELECT * FROM account;
 - `:run no` 优先级最高，保留格式化展示、折叠和复制，关闭正文的编辑和运行。请将参数直接写在源块起始行上。
 - `employees` 包含 demo_employees、demo_salary_history、demo_events、demo_dirty、demo_nested。`accounts` 包含 account、transactions。`fiat` 包含 users、fiat_transactions。`students` 包含 students、classes。`customers` 和 `orders` 分别提供 customers 和 order_stage_history。
 - 在 [datasets.org](resources/labs/datasets.org) 中维护虚构数据，表结构由发布器校验。不要写入真实个人资料。新增表、字段或 SQL 函数需要同步审查白名单。
-- 查询仍受只读、单语句和函数白名单限制。自动匹配仅识别常见的未加引号的表引用，不推断跨组查询。JSON 和命名时区扩展未启用。
+- 查询仍受函数白名单限制。自动匹配仅识别常见的未加引号的表引用，不推断跨组查询。JSON 和命名时区扩展未启用。
+
+### 在同一个代码块里比较执行结果
+
+普通 SQL 代码块可用分号分隔最多 12 条语句。直接点击一次“运行”，每条查询按顺序显示自己的结果。字符串和行注释中的分号不会拆分语句。
+
+```org
+#+begin_src sql
+CREATE TEMP TABLE demo_copy AS
+SELECT id, salary FROM demo_employees;
+SELECT salary FROM demo_copy WHERE id = 1;
+UPDATE demo_copy SET salary = salary + 500 WHERE id = 1;
+SELECT salary FROM demo_copy WHERE id = 1;
+#+end_src
+```
+
+上例先返回 5000，再返回 5500。重复点击会从原始数据重新开始，不会累加。可将 UPDATE 放在 BEGIN 与 ROLLBACK 之间，观察第二次查询的结果。
+
+- 脚本使用独立的内存数据库。只允许修改同一块内创建的临时表。表名建议使用 demo_ 或 tmp_ 加小写字母和下划线。CREATE TABLE 和 CREATE VIEW 在这里按临时对象处理。
+- 仅支持白名单中的建表、查询、增删改、事务和部分教学语法。禁止挂载数据库、读写文件、安装扩展或修改数据库设置。既有交互实验的 SQL 输入仍限单条只读查询。
+- 先校验整段。校验失败时不执行任何语句。运行中遇错停止，保留先前结果。每次执行限时 5 秒，每个结果最多 150 行、16 列。手动停止或超时会销毁本次数据库。
 
 ## Org 表格单元格换行
 

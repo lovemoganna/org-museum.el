@@ -1,4 +1,4 @@
-// A fresh worker owns one query and one disposable database.
+// A fresh worker owns one code block and one disposable database.
 export function execute(sql, data, onReady, signal) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
@@ -16,6 +16,7 @@ export function execute(sql, data, onReady, signal) {
       if (result.error) {
         const error = new Error(result.error);
         if (Number.isInteger(result.line) && result.line > 0) error.line = result.line;
+        if (result.results) error.results = result.results;
         reject(error);
       } else resolve(result);
     }

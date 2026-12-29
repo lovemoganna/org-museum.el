@@ -103,6 +103,29 @@ async function testDeadlines() {
     "SELECT * INTO x FROM (VALUES(1))", "WITH RECURSIVE t AS (SELECT 1) SELECT * FROM t"])
     assert.ok((await inline(q)).error, q);
   console.log('inline: 4 query results and 9 boundary cases passed');
+  const batch = await inline("SELECT 'a;b', 'it''s;ok'; -- ; ignored\n SELECT 2; ;");
+  assert.deepEqual(batch.results.map(step => step.rows), [[['a;b',"it's;ok"]],[[2]]]);
+  const tx = await inline("CREATE TEMP TABLE demo_tx (id INTEGER); BEGIN; INSERT INTO demo_tx VALUES (1); ROLLBACK; SELECT count(*) FROM demo_tx;");
+  assert.deepEqual(tx.results.at(-1).rows, [[0]]);
+  const restored = await inline("CREATE TABLE tmp_x (id INTEGER); BEGIN; DROP TABLE tmp_x; ROLLBACK; SELECT count(*) FROM tmp_x;");
+  assert.deepEqual(restored.results.at(-1).rows, [[0]]);
+  const partial = await inline("SELECT 42;\nSELECT id FROM orders;");
+  assert.equal(partial.line, 2);
+  assert.deepEqual(partial.results[0].rows, [[42]]);
+  assert.equal((await inline("SELECT 1;\nSELECT 'bad")).line, 2);
+  const blocked = await inline("CREATE TEMP TABLE demo_guard (id INTEGER);\nSELECT 1;\nDELETE FROM orders;");
+  assert.equal(blocked.line, 3);
+  assert.match(blocked.error, /第 3 条/);
+  // The invalid last statement must have blocked creation of the table.
+  assert.ok((await inline("CREATE TABLE demo_guard (id INTEGER); SELECT * FROM demo_guard")).results);
+  for (const q of ["SELECT 1; SET enable_external_access=true", "SELECT 1; ATTACH 'test.db'",
+    "SELECT 1; COPY orders TO 'a.csv'", "SELECT 1; SELECT * FROM read_csv('x')",
+    "CREATE TABLE demo_q AS SELECT * FROM read_csv('x'); SELECT 1",
+    "CREATE TABLE demo_q (id INTEGER); UPDATE demo_q SET id = read_csv('x')",
+    "CREATE TABLE demo_employees (id INTEGER); SELECT 1",
+    "CREATE TABLE demo_q (id INTEGER); BEGIN; SELECT 1", "SELECT 1;".repeat(13)])
+    assert.ok((await inline(q)).error, q);
+  console.log('batch: literals, rollback, preflight and isolation checks passed');
   const join = ' FROM orders AS o LEFT JOIN tags AS t ON o.k = t.k ORDER BY o.id';
   assert.deepEqual((await run('SELECT o.id, t.id' + join,data)).rows,[['A','X'],['B',null]]);
   assert.deepEqual(await run('SELECT id FROM orders WHERE 0;'), {columns:['id'],rows:[]});
