@@ -3,14 +3,11 @@
   "private": true,
   "scripts": {
     "build": "esbuild bootstrap.js --bundle --platform=browser --minify --outfile=../../resources/labs/duckdb.js && node -e \"require('fs').copyFileSync('node_modules/@duckdb/duckdb-wasm/dist/duckdb-mvp.wasm','../../resources/labs/duckdb-mvp.wasm')\"",
-    "formatter": "esbuild formatter.js --bundle --format=esm --minify --outfile=../../resources/labs/formatter.js",
-    "parquet": "esbuild parquet.js --bundle --platform=browser --minify --outfile=../../resources/labs/parquet.js"
+    "formatter": "esbuild formatter.js --bundle --format=esm --minify --outfile=../../resources/labs/formatter.js"
   },
   "dependencies": {
     "@duckdb/duckdb-wasm": "1.32.0",
     "esbuild": "0.25.12",
-    "hyparquet": "1.35.3",
-    "hyparquet-writer": "0.18.12",
     "sql-formatter": "15.10.1"
   }
 }

@@ -53,11 +53,20 @@ SELECT * FROM read_parquet('fixtures/users.parquet');
 #+end_src
 ```
 
-两个文件使用同一组虚构用户。CSV 由 DuckDB-Wasm 在内存中生成并解析。Parquet 由按需加载的 Hyparquet 写入、解码，再通过临时表交给 DuckDB 查询。结果栏会标注所用方式。网站不下载 DuckDB 扩展。
+两个文件使用同一组虚构用户。普通 SQL 不加载扩展。运行涉及 Parquet 或 Excel 的正文代码块时，站点自动加载对应的 DuckDB 官方签名扩展，无需填写额外参数或手动安装。
 
-同样支持教程登记的员工 CSV、错误行检查、按月薪资 CSV 和部分 COPY 回读示例。只接受预设的路径、字段及选项，工资文件通配符固定展开为 08、09、10 三个月。不支持自选文件、本机路径和远程 URL。内存文件随本次运行销毁。
+```org
+#+begin_src sql
+SELECT * FROM read_xlsx('fixtures/employees.xlsx', sheet = 'Employees');
+SELECT * FROM read_xlsx('fixtures/employees.xlsx', sheet = 'SalaryHistory');
+#+end_src
+```
 
-维护者可在 `tools/duck-ui` 运行 `npm ci` 和 `npm run parquet` 重建本地包。升级依赖时同步更新两个 MIT 许可文件。
+Excel 示例根据 Org 样例按需生成工作表。DuckDB 每次 COPY 写一张表，因此同一逻辑路径的两张工作表分别使用独立内存工作簿。支持指定教学区域、表头和文本选项。显式 `LOAD excel` 或 `LOAD parquet` 可查看引擎实际加载状态。
+
+同样支持员工 CSV、错误行检查、按月薪资 CSV 和部分 COPY 回读示例。只接受预设的路径、字段及选项。工资文件通配符固定展开为 08、09、10 三个月。不支持自选文件、本机路径和远程 URL。内存文件随本次运行销毁。
+
+维护时请同步更新 [扩展版本及来源](resources/labs/extensions/README.md)、发布清单和测试。扩展与引擎版本及平台必须一致。
 
 ## Org 表格单元格换行
 

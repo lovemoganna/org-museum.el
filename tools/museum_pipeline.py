@@ -338,7 +338,9 @@ def parse_lab(value):
     return lab
 
 
-SQL_RUNTIME = ("parquet.js", "hyparquet.LICENSE", "hyparquet-writer.LICENSE", "formatter.js", "formatter.LICENSE", "sql.js", "worker.js", "duckdb.js", "duckdb-mvp.wasm", "duckdb.LICENSE")
+SQL_EXTENSIONS = tuple(f"extensions/v1.4.3/wasm_mvp/{name}.duckdb_extension.wasm"
+                       for name in ("parquet", "excel"))
+SQL_RUNTIME = (*SQL_EXTENSIONS, "formatter.js", "formatter.LICENSE", "sql.js", "worker.js", "duckdb.js", "duckdb-mvp.wasm", "duckdb.LICENSE")
 
 
 def audited_duckdb_patterns(relative, text):
@@ -448,6 +450,7 @@ def inject_labs(root, engine, candidate, records):
     assets.mkdir(parents=True, exist_ok=True)
     (assets / "datasets.json").write_bytes(sample_database(engine))
     for name in SQL_RUNTIME:
+        (assets / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(engine / "resources/labs" / name, assets / name)
     installed = set()
     for record in records:

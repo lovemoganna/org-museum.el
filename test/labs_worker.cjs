@@ -9,8 +9,21 @@ global.self = global;
 global.location = {href:'http://localhost/worker.js'};
 global.postMessage = value => {answer=value;};
 global.importScripts = filename => {
-  assert.ok(['./duckdb.js','./parquet.js'].includes(filename));
+  assert.equal(filename, './duckdb.js');
   require(path.join(root, filename));
+};
+const extensions = [];
+global.XMLHttpRequest = class {
+  open(method, url) {
+    assert.equal(method,'GET');
+    assert.match(url, /^http:\/\/localhost\/extensions\/v1\.4\.3\/wasm_mvp\/(parquet|excel)\.duckdb_extension\.wasm$/);
+    this.path = new URL(url).pathname.slice(1);
+  }
+  send() {
+    this.status = 200;
+    this.response = Uint8Array.from(fs.readFileSync(path.join(root,this.path))).buffer;
+    extensions.push(this.path);
+  }
 };
 global.fetch = async url => {
   if (String(url) === 'http://localhost/datasets.json') return new Response(JSON.stringify({
@@ -54,6 +67,17 @@ async function testDeadlines() {
   }
   try {
     const sql = 'SELECT id FROM orders';
+    for (const [sample,flags] of [
+      ["SELECT 'excel' -- read_parquet",{}],
+      ["SELECT * FROM read_xlsx('fixtures/employees.xlsx')",{excel:true}],
+      ["SELECT * FROM read_parquet('fixtures/users.parquet')",{parquet:true}],
+      ["LOAD parquet; LOAD excel",{parquet:true,excel:true}]
+    ]) {
+      const pending = execute(sample,null);
+      assert.deepEqual(worker.sent,[{prepare:true,...flags}]);
+      worker.deliver({error:'cancelled'});
+      await assert.rejects(pending,/cancelled/);
+    }
     let ready = 0;
     const slow = execute(sql, data, () => ++ready);
     assert.deepEqual(worker.sent, [{prepare:true}]);
@@ -85,7 +109,7 @@ async function testDeadlines() {
 }
 (async () => {
   global.process = undefined; // choose the browser environment in Emscripten
-  try { await self.onmessage({data:{prepare:true}}); }
+  try { await self.onmessage({data:{prepare:true,excel:true,parquet:true}}); }
   finally { global.process = nodeProcess; }
   assert.deepEqual(answer, {ready:true});
   assert.deepEqual((await run('SELECT sign(-5),sign(0),sign(5);',null)).rows,[[-1,0,1]]);
@@ -142,21 +166,24 @@ async function testDeadlines() {
   assert.equal((await run("\nSELECT 'hello',\n  unsupported FROM orders")).line, 3);
   assert.equal((await run('SELECT id\r\nFROM orders\r\n-- comment')).line, 3);
   assert.equal((await run('SELECT id FROM accounts')).line, undefined);
-  assert.equal(self.museumParquet, undefined);
+
   const csv = await inline("SELECT * FROM read_csv('fixtures/users.csv')");
   assert.deepEqual(csv.rows,[[1,'Alice'],[2,'Bob']]);
-  assert.equal(self.museumParquet, undefined);
+  assert.equal(extensions.length,2);
+  for (const name of ['excel','parquet'])
+    assert.deepEqual((await inline('LOAD '+name)).rows,[[name,true]]);
   const parquet = await inline("SELECT * FROM read_parquet('fixtures/users.parquet')");
   assert.deepEqual(parquet.rows,csv.rows);
-  const bytes = self.museumParquet.write(['id'],[[42]]);
-  assert.equal(Buffer.from(bytes).subarray(0,4).toString(),'PAR1');
-  assert.equal(Buffer.from(bytes).subarray(-4).toString(),'PAR1');
-  for (const ext of ['csv','parquet']) {
+  for (const ext of ['csv','parquet','xlsx']) {
     const out = await inline("COPY (SELECT 42 AS ID) TO 'chunk_demo."+ext+"' ("+
-      (ext==='csv'?'HEADER':'FORMAT PARQUET')+"); SELECT * FROM read_"+ext+"('chunk_demo."+ext+"')");
+      (ext==='csv'?'HEADER':'FORMAT '+ext.toUpperCase()+ (ext==='xlsx'?', HEADER true':''))+"); SELECT * FROM read_"+ext+"('chunk_demo."+ext+"')");
     assert.deepEqual(out.results[1].rows,[[42]]);
   }
   for (const sql of [
+    "LOAD httpfs; SELECT 1",
+    "INSTALL excel; LOAD excel",
+    "SELECT * FROM read_xlsx('https://example.invalid/users.xlsx')",
+    "SELECT * FROM read_xlsx('fixtures/employees.xlsx',sheet='Other')",
     "SELECT * FROM read_csv('fixtures/../users.csv')",
     "SELECT * FROM read_parquet('https://example.invalid/users.parquet')",
     "SELECT * FROM read_csv('fixtures/users.csv', filename=true, sample_size=99)",
@@ -165,7 +192,7 @@ async function testDeadlines() {
     "SELECT * FROM read_csv('fixtures/users.csv') JOIN read_csv('secret.csv') USING(uid)",
     "SELECT * FROM read_parquet('fixtures/users.csv')"
   ]) assert.ok((await inline(sql)).error,sql);
-  console.log('files: CSV, real Parquet, round trips, lazy load and path restrictions passed');
+  console.log('files: CSV, native Parquet and Excel, round trips, signed local extensions and path restrictions passed');
   await testDeadlines();
   console.log('worker: initialization, separate load/execution deadlines and error lines passed');
 })().catch(error => {console.error(error);process.exitCode=1;});

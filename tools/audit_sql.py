@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from collections import Counter
 from playwright.sync_api import sync_playwright
-from museum_pipeline import SQL_BLOCK, sample_database
+from museum_pipeline import SQL_BLOCK, SQL_EXTENSIONS, sample_database
 
 
 @contextmanager
@@ -56,7 +56,7 @@ def audit(site, assets):
     with local_wasm(assets / 'duckdb-mvp.wasm') as origin, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv('MUSEUM_TEST_CHROMIUM') or None)
         page = browser.new_page()
-        files = {origin + name: assets / name for name in ('worker.js', 'duckdb.js', 'parquet.js')}
+        files = {origin + name: assets / name for name in ('worker.js', 'duckdb.js', *SQL_EXTENSIONS)}
         def intercept(route):
             url = route.request.url
             if url == origin:
@@ -86,10 +86,12 @@ def audit(site, assets):
           const rows=[];
           let previous;
           for (const {sql,dataset,index} of queries.sort((a,b)=>String(a.dataset).localeCompare(String(b.dataset)))) {
-            if (previous !== dataset) { worker?.terminate(); worker=null; previous=dataset; }
+            const parquet = /\\b(?:read_parquet|parquet)\\b/i.test(sql);
+            const excel = /\\b(?:read_xlsx|xlsx|excel)\\b/i.test(sql);
+            if (parquet || excel || previous !== dataset) { worker?.terminate(); worker=null; previous=dataset; }
             if(!worker) {
               worker=new Worker('/worker.js');
-              const reply=await ask({prepare:true},60000);
+              const reply=await ask({prepare:true,parquet,excel},60000);
               if (!reply.ready) throw Error(reply.error);
             }
             try {
@@ -98,7 +100,7 @@ def audit(site, assets):
                 rows[index] = {steps:r.results.map(s=>({label:s.label,count:s.rows?.length,columns:s.columns?.length}))};
               } else rows[index] = (r.error ? {error:r.error.split('\\n')[0],line:r.line} :
                         {count:r.rows.length,columns:r.columns.length});
-              if (r.results || /\\b(?:create|read_csv|read_parquet|copy)\\b/i.test(sql)) {worker.terminate();worker=null;}
+              if (r.results || /\\b(?:create|read_csv|read_parquet|read_xlsx|copy)\\b/i.test(sql)) {worker.terminate();worker=null;}
             } catch(e) {
               if(e.message!=='timeout') throw e;
               rows[index] = {error:'timeout'};

@@ -2,7 +2,7 @@
 export function execute(sql, data, onReady, signal) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
-    const worker = new Worker(new URL('./worker.js?duckdb=1', import.meta.url));
+    const worker = new Worker(new URL('./worker.js?duckdb=2', import.meta.url));
     let running = false, done = false;
     let timer = setTimeout(() => finish({error:'DuckDB-Wasm 加载超过 60 秒，请检查网络后重试。'}), 60000);
     function cancel() { finish({error:'已停止运行'}); }
@@ -34,6 +34,12 @@ export function execute(sql, data, onReady, signal) {
     };
     worker.onerror = () => finish({error:running ? 'DuckDB-Wasm 执行失败，请重试。' : 'DuckDB-Wasm 加载失败，请检查网络后重试。'});
     // Don't send the query until the WASM runtime has finished initializing.
-    worker.postMessage({prepare:true});
+    const prepare = {prepare:true};
+    if (!data || data.museumDataset) {
+      const code = sql.replace(/'(?:''|[^'])*'|--[^\r\n]*/g, ' ');
+      if (/\b(?:read_parquet|parquet)\b/i.test(code)) prepare.parquet = true;
+      if (/\b(?:read_xlsx|xlsx|excel)\b/i.test(code)) prepare.excel = true;
+    }
+    worker.postMessage(prepare);
   });
 }
