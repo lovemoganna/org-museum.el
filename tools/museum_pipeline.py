@@ -777,6 +777,53 @@ def check_site(output: Path, new_records: list):
                 if unquote(url.fragment) not in parsed[destination]:
                     raise Invalid(f"build: unresolved fragment from {path.relative_to(output)}")
 
+# Only touch literal SQL in the exporter's code wrapper. Never parse or rewrite
+# nested markup, displayed Org source, RESULTS blocks or other languages.
+SQL_BLOCK = re.compile(
+    r'(<pre class="src src-(?:sql|duckdb)"[^>]*>)'
+    r'(<code class="language-(?:sql|duckdb)">)([^<]*)(</code></pre>)', re.I)
+
+
+def format_article_sql(site: Path, engine: Path):
+    """Format in one offline pass. No reader-side JS or database is required."""
+    pages, queries = [], {}
+    for path in sorted((site / "pages").rglob("*.html")):
+        text = path.read_text("utf-8")
+        if SQL_BLOCK.search(text):
+            pages.append(path)
+            for block in SQL_BLOCK.finditer(text):
+                queries[html.unescape(block[3])] = None
+    if not queries:
+        return
+    proc = subprocess.run(
+        ["node", str(engine / "tools/format_sql.mjs")],
+        input=json.dumps(list(queries)).encode(), capture_output=True, timeout=90)
+    if proc.returncode:
+        raise Invalid("SQL formatter failed to start or finish")
+    result = json.loads(proc.stdout)
+    if not isinstance(result, list) or len(result) != len(queries) or not all(isinstance(q, str) for q in result):
+        raise Invalid("SQL formatter returned an invalid batch")
+    formatted = dict(zip(queries, result))
+
+    def replace(match):
+        source = html.unescape(match[3])
+        output = formatted[source]
+        if output == source:
+            return match[0]
+        opening = match[1]
+        sample = source.strip()
+        if len(sample) <= 480 and sample.count("\n") < 8 and 'data-museum-short=' not in opening:
+            opening = opening[:-1] + ' data-museum-short="1">'
+        return opening + match[2] + html.escape(output, quote=False) + match[4]
+
+    for path in pages:
+        text = path.read_text("utf-8")
+        updated = SQL_BLOCK.sub(replace, text)
+        if updated != text:
+            path.write_bytes(updated.encode("utf-8"))
+
+
+
 def write_sql_catalog(site: Path):
     """Index only rendered SQL, including legacy articles, without copying Org sources."""
     class Article(HTMLParser):
@@ -931,6 +978,7 @@ def build(root: Path, engine: Path, output: Path, emacs: str):
                 current["assets"] = list(merged.values())
                 (candidate / "assets.json").write_text(json.dumps(current, ensure_ascii=False), encoding="utf-8")
         refresh_legacy_shells(candidate, preserved)
+        format_article_sql(candidate, engine)
         inject_labs(root, engine, candidate, records)
         install_practice(root, engine, candidate, records)
         check_site(candidate, records)

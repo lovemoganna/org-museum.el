@@ -2,7 +2,7 @@
 
 `museum_pipeline.py` is the shared entry for source validation, local preview,
 Actions export and reviewed source publication. Python 3.10+ and Emacs
-27.1+ are required. The publisher checkout is pinned to a commit in the source
+27.1+ are required. SQL exports also use Node.js 22+ to batch-format literal code blocks using the bundled DuckDB dialect. No npm install or query execution is needed for export. The publisher checkout is pinned to a commit in the source
 repository's workflow. Notes are data: batch export disables Babel evaluation.
 
 ```sh

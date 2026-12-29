@@ -99,6 +99,8 @@ def check_code_run(page, site, notes):
     assert block.locator('button').all_text_contents()[-2:] == ['复制', '运行']
     assert not page.locator('pre:not(.museum-runnable) .code-run-btn').count()
     original = block.locator('code').text_content()
+    assert original.strip() == 'SELECT\n  sign(-5),\n  sign(0),\n  sign(5);'
+    expect(block.locator('code')).to_be_visible()
     edit = block.locator('.code-edit-btn')
     edit.click()
     draft = block.get_by_label('临时编辑 SQL')

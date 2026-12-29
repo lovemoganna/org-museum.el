@@ -15,6 +15,38 @@ SPEC = importlib.util.spec_from_file_location("pipeline", ENGINE / "tools/museum
 m = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(m)
 
+class DefaultSQL(unittest.TestCase):
+    def test_batch_preserves_source_and_markup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / 'pages').mkdir()
+            page = site / 'pages/article.html'
+            header = '<pre class="src src-duckdb" id="stable"><code class="language-sql">'
+            end = '</code></pre>'
+            raw = "SELECT sign(-5),sign(0),sign(5);\n"
+            literal = "SELECT 'x  y &amp; &lt;/code&gt;', 2 &lt; 4; -- 保留注释\n"
+            untouched = (header + 'SELECT $$two  words$$;' + end +
+                         header + '<span>SELECT</span> 1;' + end +
+                         '<pre class="src src-python"><code>SELECT 42;</code></pre>')
+            page.write_text(header + raw + end + header.replace('stable','other') +
+                            literal + end + untouched, encoding='utf8')
+            m.format_article_sql(site, ENGINE)
+            result = page.read_text('utf8')
+            self.assertIn('id="stable" data-museum-short="1"', result)
+            self.assertIn('SELECT\n  sign(-5),\n  sign(0),\n  sign(5);', result)
+            self.assertIn("'x  y &amp; &lt;/code&gt;'", result)
+            self.assertIn('-- 保留注释', result)
+            self.assertTrue(result.endswith(untouched))
+            m.format_article_sql(site, ENGINE)
+            self.assertEqual(result, page.read_text('utf8'))
+
+    def test_no_formatter_on_plain_pages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(m.subprocess, 'run', side_effect=AssertionError):
+                m.format_article_sql(Path(directory), ENGINE)
+
+
+
 class TutorialCatalog(unittest.TestCase):
     def test_rendered_sql_only(self):
         with tempfile.TemporaryDirectory() as directory:

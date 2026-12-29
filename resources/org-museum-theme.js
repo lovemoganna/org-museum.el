@@ -248,7 +248,7 @@
       if (language === 'plaintext' && sample.length <= 160 && !sample.includes('\n')) {
         pre.classList.add('museum-inline-example');
       }
-      if (sample.length <= 480 && sample.split('\n').length <= 8) pre.museumSetCodeExpanded(true);
+      if (pre.dataset.museumShort === '1' || (sample.length <= 480 && sample.split('\n').length <= 8)) pre.museumSetCodeExpanded(true);
     } else if (window.orgMuseumAllCodeExpanded) pre.museumSetCodeExpanded(true);
     if(window.orgMuseumSyncExpandAll)window.orgMuseumSyncExpandAll();
   };
