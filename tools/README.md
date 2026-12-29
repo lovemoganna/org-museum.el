@@ -143,6 +143,12 @@ missing bindings and network failures never cause a replacement note to be made.
 
 ### Emacs 控制正文表格实验
 
+手写声明时，在表格正上方的空行输入 `#+mu` 按 Tab，再输入 `av` 按 Tab，即可得到 `#+MUSEUM_INTERACTIVE: average`。不记得组件名称时，在冒号后的空格处按 Tab 从六种实验中选择。使用 Evil 时在插入模式操作。
+
+- 多列表可输入列名前缀按 Tab，或直接按 Tab 选列。候选来自下一行的唯一文字表头，具体数据在复算时校验。
+- 输入 `con` 按 Tab 补全 `condition`，再按 Tab 输入阈值，回车接受默认值 60。也可以直接手写 `condition 60 成绩`。
+- 在行尾输入冒号或空格可查看提示。补全只在声明行末生效，保留普通表格的 Tab 换列功能。
+
 在 Org 空行运行 `M-x org-museum-interactive`，从六种实验里选择并插入例表。在已有表格的数值列运行即可添加声明。分组或关联使用整张两列表，关联从左表启用。
 
 在声明行或表格内再次运行同一命令，可预览、复算、切换组件或移除实验。多列表可更换计算列，条件判断可修改阈值。切换只改声明，移除保留原表，JOIN 的右表也能打开菜单。

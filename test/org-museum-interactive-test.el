@@ -168,3 +168,89 @@
             (when page (kill-buffer page))))
       (when (process-live-p org-museum--preview-process)
         (delete-process org-museum--preview-process)))))
+
+(ert-deftest museum-tab-completes-keyword-operation-and-column ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "  #+mu\n|姓名|实际 金额|\n|甲|1|\n|乙|3|")
+    (goto-char 1) (end-of-line)
+    (org-cycle)
+    (should (looking-back "MUSEUM_INTERACTIVE: " (line-beginning-position)))
+    (should (= (length (nth 2 (org-museum--experiment-capf))) 6))
+    (insert "av")
+    (org-cycle)
+    (insert "实")
+    (org-cycle)
+    (should (equal (buffer-substring 1 (point)) "  #+MUSEUM_INTERACTIVE: average 实际 金额"))
+    (should (string-match-p "4 ÷ 2" (org-museum--interactive-preview)))))
+
+(ert-deftest museum-tab-condition-with-threshold ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "#+MUSEUM_INTERACTIVE: con\n|ID|成绩|\n|A|0|")
+    (goto-char 1) (end-of-line)
+    (org-cycle)
+    (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "-2")))
+      (org-cycle))
+    (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "成绩")))
+      (org-cycle))
+    (should (equal (buffer-substring 1 (point)) "#+MUSEUM_INTERACTIVE: condition -2 成绩"))
+    (should (string-match-p "真" (org-museum--interactive-preview)))))
+
+(ert-deftest museum-completion-ignores-non-directives ()
+  (dolist (text '("正文" "#+TITLE: hello" "#+MULTI" "|甲|乙|" "#+begin_src org\n#+mu"
+                  "#+begin_example\n#+MUSEUM_INTERACTIVE: av" "#+begin_comment\n#+mu"
+                  "#+begin_export html\n#+mu"))
+    (with-temp-buffer
+      (org-mode)
+      (insert text)
+      (save-excursion (insert "\n#+end_" (or (cadr (split-string (car (split-string text "\n")) "_")) "")))
+      (should-not (org-museum--experiment-tab))
+      (should-not (org-museum--experiment-capf)))))
+
+(ert-deftest museum-completion-filters-ambiguous-fields ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "#+MUSEUM_INTERACTIVE: rank \n|金额|金额|NULL|3|净额|")
+    (goto-char 1) (end-of-line)
+    (should (equal (nth 2 (org-museum--experiment-capf)) '("净额")))))
+
+(ert-deftest museum-tab-keeps-parameterless-declarations ()
+  (dolist (op '("group" "join" "summary" "average" "rank"))
+    (with-temp-buffer
+      (org-mode)
+      (insert "#+MUSEUM_INTERACTIVE: " op "\n|值|\n|0|\n|1|")
+      (goto-char 1) (end-of-line)
+      (let ((before (buffer-string)))
+        (org-cycle)
+        (should (equal before (buffer-string)))))))
+
+(ert-deftest museum-tab-preserves-ordinary-table-navigation ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "| A | B |\n| 1 | 2 |\n")
+    (goto-char 3)
+    (org-cycle)
+    (should (= (org-table-current-column) 2))))
+
+(ert-deftest museum-completion-no-implicit-threshold ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "#+MUSEUM_INTERACTIVE: condition ")
+    (let ((before (buffer-string)))
+      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "1000001")))
+        (should-error (org-cycle) :type 'user-error))
+      (should (equal before (buffer-string))))))
+
+(ert-deftest museum-self-insert-shows-hint-only-on-declaration ()
+  (with-temp-buffer
+    (org-mode)
+    (let ((last-command-event 32) shown)
+      (cl-letf (((symbol-function 'message)
+                 (lambda (fmt &rest args) (setq shown (apply #'format fmt args)))))
+        (insert "正文 ")
+        (org-museum--experiment-hint)
+        (should-not shown)
+        (insert "\n#+MUSEUM_INTERACTIVE: condition ")
+        (org-museum--experiment-hint)
+        (should (string-match-p "阈值" shown))))))

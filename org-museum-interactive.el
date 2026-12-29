@@ -178,6 +178,120 @@
                   org-museum--table-choices))
       (user-error "未选择实验")))
 
+(defun org-museum--completion-fields ()
+  "Return unique text headers from the following table, without reading data."
+  (save-excursion
+    (when (and (zerop (forward-line)) (looking-at "[ \t]*|\\(.*\\)|[ \t]*$"))
+      (let ((names (mapcar #'string-trim (split-string (match-string 1) "|" nil))))
+        (when (cdr names)
+          (cl-remove-if-not
+           (lambda (name)
+             (and (<= 1 (length name) 48)
+                  (= 1 (cl-count name names :test #'equal))
+                  (not (string-match-p "^[+-]?[0-9]+$\\|^NULL$" name))))
+           names))))))
+
+(defun org-museum--argument-context (end)
+  "Read the operation and its arguments from the current directive match."
+  (let* ((op (downcase (match-string 1)))
+         (start (match-beginning 1))
+         (args (match-string 2))
+         (pos (match-beginning 2))
+         (label (car (rassoc op org-museum--table-choices)))
+         (threshold-end
+          (and (equal op "condition")
+               (string-match (rx string-start (opt (any "+-")) (+ digit)
+                                 (or (+ blank) string-end)) args)
+               (match-end 0))))
+    (cond
+     ((not label)
+      (when (= end (+ start (length op)))
+        (list 'operation start (mapcar #'cdr org-museum--table-choices) "选择实验类型")))
+     ((equal op "group") (list 'done end nil "两列：分组键、数值"))
+     ((equal op "join") (list 'done end nil "左表为键、数值，空一行后放右表：键、标签"))
+     ((and (equal op "condition") (not threshold-end))
+      (list 'threshold pos nil "输入整数阈值，默认 60。多列时在阈值后指定列名"))
+     (t
+      (let ((fields (org-museum--completion-fields)))
+        (list 'field (+ pos (or threshold-end 0)) fields
+              (concat label " · " (if fields (mapconcat #'identity fields " / ")
+                                     "单列可省略列名，多列请指定列名"))))))))
+
+(defun org-museum--completion-context ()
+  "Return (TYPE START CANDIDATES HINT) at the end of a Museum directive."
+  (when (and (eolp) (not (bobp)))
+    (save-match-data
+      (save-excursion
+        (let ((end (point)) (case-fold-search t) (keyword "#+MUSEUM_INTERACTIVE:"))
+          (beginning-of-line)
+          (when (and (looking-at "[ \t]*#\\+mu")
+                     (not (org-in-block-p '("src" "example" "export" "comment"))))
+            (back-to-indentation)
+            (cond
+             ((string-prefix-p (buffer-substring-no-properties (point) end) keyword t)
+              (list 'keyword (point) (list (concat keyword " ")) "选择实验类型"))
+             ((looking-at "#\\+MUSEUM_INTERACTIVE:[ \t]*\\([^ \t\n]*\\)[ \t]*\\(.*\\)$")
+              (org-museum--argument-context end)))))))))
+
+
+(defun org-museum--experiment-annotation (op)
+  (when-let* ((label (car (rassoc op org-museum--table-choices))))
+    (concat "  " (car (split-string label)))))
+
+(defun org-museum--experiment-capf ()
+  (pcase-let ((`(,type ,start ,choices ,_) (org-museum--completion-context)))
+    (when (and choices (or (not (eq type 'field)) (< start (point))
+                           (memq (char-before) '(32 9))))
+      (append (list start (point) choices :exclusive 'no)
+              (when (eq type 'operation)
+                (list :annotation-function #'org-museum--experiment-annotation))))))
+
+(defun org-museum--experiment-hint ()
+  (when (memq last-command-event '(32 ?:))
+    (when-let* ((context (org-museum--completion-context)))
+      (message "%s%s" (nth 3 context) (if (or (nth 2 context) (eq (car context) 'threshold)) " · TAB 补全" "")))))
+
+(defun org-museum--experiment-tab ()
+  (when-let* ((context (org-museum--completion-context)))
+    (pcase-let* ((`(,type ,start ,choices ,hint) context)
+                 (prefix (buffer-substring-no-properties start (point)))
+                 (matches (cl-remove-if-not (lambda (s) (string-prefix-p prefix s (not (eq type 'field))))
+                                            choices))
+                 (value
+                  (cond
+                   ((eq type 'threshold)
+                    (number-to-string
+                     (org-museum--integer (read-string "阈值：" prefix nil "60") "阈值")))
+                   ((null matches) nil)
+                   ((null (cdr matches)) (car matches))
+                   ((eq type 'operation)
+                    (cdr (assoc (completing-read "选择实验：" (cl-remove-if-not
+                               (lambda (pair) (member (cdr pair) matches)) org-museum--table-choices)
+                                                nil t) org-museum--table-choices)))
+                   (t (completing-read "计算列：" matches nil t)))))
+      (when (and value (not (string-empty-p value)) (not (equal value prefix)))
+        (atomic-change-group
+          (delete-region start (point))
+          (when (and (memq type '(field threshold)) (not (memq (char-before) '(32 9))))
+            (insert " "))
+          (insert value)
+          (when (and (eq type 'operation)
+                     (or (equal value "condition")
+                         (and (not (member value '("group" "join")))
+                              (org-museum--completion-fields))))
+            (insert " "))))
+      (message "%s" (if (and choices (not matches))
+                         (concat "没有匹配项 · " hint)
+                       (or (nth 3 (org-museum--completion-context)) hint)))
+      t)))
+
+(defun org-museum--enable-table-completion ()
+  (add-hook 'completion-at-point-functions #'org-museum--experiment-capf -90 t)
+  (add-hook 'org-cycle-tab-first-hook #'org-museum--experiment-tab -90 t)
+  (add-hook 'post-self-insert-hook #'org-museum--experiment-hint nil t))
+
+(add-hook 'org-mode-hook #'org-museum--enable-table-completion 90)
+
 (defun org-museum--table-marker ()
   "Find the declaration from either side of a join."
   (save-excursion
