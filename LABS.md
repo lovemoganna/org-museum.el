@@ -48,7 +48,7 @@ python -m http.server 19835 --bind 127.0.0.1 --directory ../lab-preview-v2
 - 每个叶子标题一条单行 MUSEUM_LAB JSON 声明。详见 [作者技能与协议](skills/interactive-knowledge-engineering/SKILL.md)。Python 发布器校验白名单、属性抽屉、类型、规模、预期行值和声明位置。保留原始隐私、链接、无 Babel 和产物校验。仅在指定标题的静态推演后插入转义数据及固定资源路径。普通页面不引用实验模块。不要手改生成 HTML。
 - resources/labs/runtime.js 纯计算并生成受信查询。ui.js 只创建 DOM、处理输入和反馈。按当前规则对比列名、行序和单元格。读者手改 SQL 后保留查询，可载入当前规则或重置。JS 失效时仍显示原文、静态推演和提示。
 - Org 的 SQL 和 DuckDB 源码块在「复制」右侧提供「运行」。点击后在代码下方显示结果，可停止或关闭。不会自动执行，不会写回源文件，也不连接 DuckDB Editor Pro 的工作区。每次运行只保留当前查询的临时数据，不能引用前一块创建的表。
-- 代码块接受受限词表中的单条 SELECT、WITH 或 VALUES，实验编辑器接受单条 SELECT 和绑定的虚构表。禁用外部访问、扩展自动加载和安装，锁定配置。最多 3000 字符、16 列、150 行。加载限时 60 秒，执行限时 5 秒。内存限制 96 MB 仅针对 DuckDB 管理的缓冲区。未做通用恶意 SQL 或浏览器漏洞审计。
+- 正文代码块支持最多 12 条受限语句，可在一次运行中查询和修改本段创建的临时表。实验编辑器接受单条 SELECT 和绑定的虚构表。禁用外部访问、扩展自动加载和安装，锁定配置。整段最多 12000 字符，每条最多 3000 字符，每个查询结果限 16 列、150 行。加载限时 60 秒，执行限时 5 秒。内存限制 96 MB 仅针对 DuckDB 管理的缓冲区。未做通用恶意 SQL 或浏览器漏洞审计。
 - 使用同源、按点击加载的 DuckDB-Wasm 1.32.0，首次获取 MVP 模块约 39.4 MB（未压缩）。依赖许可见 resources/labs/duckdb.LICENSE。SQLite 仅用于 Python 离线对照测试。运行 node test/labs_worker.cjs 测试随站发布的 WebAssembly。
 
 ### 更新浏览器 SQL 引擎
@@ -60,10 +60,10 @@ python -m http.server 19835 --bind 127.0.0.1 --directory ../lab-preview-v2
 「编辑」开启当前块的临时草稿。「格式化」按 DuckDB 方言排版，也可直接从原文进入草稿。复制和运行使用当前内容，Ctrl+Enter 或 ⌘+Enter 可运行。再修改时清除旧结果。重置恢复原文，刷新会丢弃草稿，不写入 Org。格式化不执行 SQL，也不会提前加载 Wasm。执行仍受原有只读词表及资源限制。
 在 tools/duck-ui 执行 `npm ci --ignore-scripts` 后，`npm run formatter` 可从锁定的依赖重建 resources/labs/formatter.js。
 
-### 只读查询兼容性审查
+### SQL 代码块兼容性审查
 
 在发布器目录运行 `python tools/audit_sql.py SITE OUTPUT.json`。SITE 是已构建站点，输出会包含 SQL 原文，请放在站点之外。需要 Python Playwright 和 Chromium，可用 MUSEUM_TEST_CHROMIUM 指定浏览器。默认使用当前发布器的 resources/labs，使用 `--assets SITE/resources/labs` 可测试对应产物。
 
-工具仅在本地手动运行，浏览器拦截请求并只提供可信的 Worker 和同源 DuckDB 文件。每块 SQL 经过与页面一致的校验，单条限时五秒。批量测量复用只读内存连接，不绑定样本表，不记录返回的单元格。成功仅说明可以返回结果，需另行验证预期值。网页仍为每次点击创建独立 Worker。
+工具仅在本地手动运行，浏览器拦截请求并只提供可信的 Worker、样例数据及同源计算依赖。每块 SQL 经过与页面一致的校验，每块执行限时五秒。批量测量按发布页标记绑定样例，分组复用只读连接，执行文件和多语句案例后重建连接，不记录返回的单元格。成功仅说明可以返回结果，需另行验证预期值。网页仍为每次点击创建独立 Worker。
 
-正文允许 SQL 字符串外的行注释和有限的 DuckDB 函数，限制序列参数、填充长度及格式字符串。原有实验编辑器保留独立的受限词表。多语句、递归、文件与外部扩展仍不支持。
+正文允许 SQL 字符串外的行注释和有限的 DuckDB 函数，限制序列参数、填充长度及格式字符串。原有实验编辑器保留独立的受限词表。禁止递归、外部文件和第三方扩展。仅登记的 CSV 与 Parquet 样例可在内存中读写，Parquet 由 Hyparquet 编解码，详见 [控制与示例](README.md)。
