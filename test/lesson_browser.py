@@ -88,7 +88,7 @@ def check_code_run(page, site, notes):
     href, = [n['href'] for n in notes if '/sql-chunk-index/' in n['href']]
     requests = []
     def record(request):
-        if '/labs/duckdb' in request.url:
+        if '/labs/duckdb' in request.url or '/labs/formatter.js' in request.url:
             requests.append(request.url)
     page.on('request', record)
     page.goto(urljoin(site, href), wait_until='domcontentloaded')
@@ -99,6 +99,23 @@ def check_code_run(page, site, notes):
     assert block.locator('button').all_text_contents()[-2:] == ['复制', '运行']
     assert not page.locator('pre:not(.museum-runnable) .code-run-btn').count()
     original = block.locator('code').text_content()
+    edit = block.locator('.code-edit-btn')
+    edit.click()
+    draft = block.get_by_label('临时编辑 SQL')
+    expect(draft).to_have_value(original)
+    draft.fill('SELECT sign(9),sign(-2),sign(0);')
+    block.locator('.code-format-btn').click()
+    expect(draft).to_have_value('SELECT\n  sign(9),\n  sign(-2),\n  sign(0);')
+    expect(block.locator('.sql-mirror .hljs-keyword').first).to_be_visible()
+    assert not any('duckdb-mvp.wasm' in u for u in requests)
+    draft.press('Control+Enter')
+    preview = page.get_by_role('region', name='SQL 运行结果')
+    expect(preview.locator('td')).to_have_text(['1', '-1', '0'], timeout=65000)
+    draft.fill('SELECT 1;')
+    expect(preview).to_have_count(0)
+    edit.click()
+    expect(draft).to_have_count(0)
+    assert block.locator('code').text_content() == original
     run.evaluate('button => {button.click();button.click()}')
     output = page.get_by_role('region', name='SQL 运行结果')
     expect(output).to_contain_text('已停止运行')

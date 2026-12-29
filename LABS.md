@@ -54,3 +54,8 @@ python -m http.server 19835 --bind 127.0.0.1 --directory ../lab-preview-v2
 ### 更新浏览器 SQL 引擎
 
 在 tools/duck-ui 下运行 `npm ci --ignore-scripts` 和 `npm run build`。更新依赖时同时核对 DuckDB、Apache Arrow 的许可证与 NOTICE。日常发布直接使用仓库中的 JS 和 Wasm，读者不需要安装 npm 或连接第三方 CDN。
+
+### SQL 代码块草稿
+
+「编辑」开启当前块的临时草稿。「格式化」按 DuckDB 方言排版，也可直接从原文进入草稿。复制和运行使用当前内容，Ctrl+Enter 或 ⌘+Enter 可运行。再修改时清除旧结果。重置恢复原文，刷新会丢弃草稿，不写入 Org。格式化不执行 SQL，也不会提前加载 Wasm。执行仍受原有只读词表及资源限制。
+在 tools/duck-ui 执行 `npm ci --ignore-scripts` 后，`npm run formatter` 可从锁定的依赖重建 resources/labs/formatter.js。

@@ -17474,10 +17474,10 @@ pre.org-museum-results, pre.org-museum-results code, .museum-org-result-line { f
 }
 
 pre.org-museum-code-block.museum-runnable {
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-columns: minmax(0, 1fr) repeat(5, auto);
 }
 .code-copy-btn.code-run-btn {
-  grid-column: 4;
+  grid-column: 6;
   color: var(--museum-accent);
 }
 .museum-query-output {
@@ -17506,3 +17506,57 @@ pre.org-museum-code-block.museum-runnable {
 .museum-query-grid { overflow: auto; max-height: 22rem; }
 .museum-query-grid table { margin: 0; width: 100%; font: 13px/1.6 var(--font-code); }
 .museum-query-grid :is(th, td) { text-align: left; white-space: pre; padding: .55em 1em; }
+
+.museum-runnable .code-edit-btn { grid-column: 3; }
+.museum-runnable .code-format-btn { grid-column: 4; }
+.museum-runnable .code-format-btn + .code-copy-btn { grid-column: 5; }
+
+pre.sql-editing > code.org-museum-code,
+pre.org-museum-code-collapsed .museum-code-editor { display: none; }
+.museum-code-editor {
+  position: relative;
+  grid-column: 1 / -1;
+  min-width: 0;
+  border-top: 1px solid var(--museum-code-border);
+}
+#content .museum-code-editor :is(textarea,.sql-mirror) {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 14px 16px;
+  border: none;
+  box-sizing: border-box;
+  font: 400 13px/1.75 var(--font-code);
+  font-variant-ligatures: none;
+  letter-spacing: normal;
+  tab-size: 4;
+  text-align: left;
+  white-space: pre;
+  overflow-wrap: normal;
+  color: var(--museum-code-ink);
+  background: transparent;
+}
+#content .museum-code-editor textarea {
+  position: relative;
+  resize: vertical;
+  overflow: auto;
+  caret-color: var(--museum-code-ink);
+  outline-offset: -2px;
+}
+#content .museum-code-editor .sql-mirror {
+  visibility: hidden;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+@media screen and (forced-colors: none) {
+  #content .museum-code-editor.colored .sql-mirror { visibility: visible; }
+  #content .museum-code-editor.colored textarea { color: transparent; }
+}
+.museum-code-editor [role=status] {
+  padding: 6px 16px 10px;
+  color: var(--museum-text-muted);
+  font: 12px/1.5 var(--font-ui);
+  overflow-wrap: anywhere;
+}

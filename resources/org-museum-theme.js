@@ -19,6 +19,107 @@
     pre.classList.add('museum-runnable');
     copy.after(run);
     var panel, active;
+    var edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'code-copy-btn code-edit-btn';
+    edit.textContent = '编辑';
+    edit.title = '临时编辑 SQL，不修改原文';
+    var format = document.createElement('button');
+    format.type = 'button';
+    format.className = 'code-copy-btn code-format-btn';
+    format.textContent = '格式化';
+    format.title = '按 DuckDB 语法排版临时草稿';
+    copy.before(edit, format);
+    var draft, editor, mirror, hint;
+    function currentSql() { return draft ? draft.value : code.textContent; }
+    pre.museumCurrentSql = currentSql;
+    function invalidate() {
+      if (active) active.abort();
+      if (panel) panel.remove();
+    }
+    function sync() {
+      mirror.style.width = draft.clientWidth + 'px';
+      mirror.style.height = draft.clientHeight + 'px';
+      mirror.scrollTop = draft.scrollTop;
+      mirror.scrollLeft = draft.scrollLeft;
+    }
+    function repaint() {
+      var value = draft.value;
+      editor.classList.remove('colored');
+      draft.rows = Math.min(18, Math.max(4, value.split('\n').length));
+      hint.textContent = '临时草稿 · Ctrl / ⌘ + Enter 运行 · 刷新后恢复原文';
+      if (value.length <= 12000 && window.hljs && window.hljs.getLanguage('sql')) {
+        try {
+          mirror.innerHTML = window.hljs.highlight(value, {language:'sql'}).value;
+          if (mirror.textContent === value) editor.classList.add('colored');
+        } catch (_) { /* Keep native text visible. */ }
+      }
+      sync();
+    }
+    function beginEdit() {
+      pre.museumSetCodeExpanded(true);
+      if (window.orgMuseumSyncExpandAll) window.orgMuseumSyncExpandAll();
+      if (draft) return;
+      editor = document.createElement('div');
+      editor.className = 'museum-code-editor';
+      draft = document.createElement('textarea');
+      draft.spellcheck = false;
+      draft.wrap = 'off';
+      draft.setAttribute('aria-label','临时编辑 SQL');
+      draft.value = code.textContent;
+      mirror = document.createElement('div');
+      mirror.className = 'org-museum-code sql-mirror';
+      mirror.setAttribute('aria-hidden','true');
+      hint = document.createElement('div');
+      hint.setAttribute('role','status');
+      editor.append(mirror, draft, hint);
+      var observer = new ResizeObserver(function () {
+        if (draft && draft.parentNode === editor) sync();
+      });
+      observer.observe(draft);
+      editor.disconnectObserver = function () { observer.disconnect(); };
+      pre.append(editor);
+      pre.classList.add('sql-editing');
+      edit.textContent = '重置';
+      edit.title = '丢弃草稿并恢复原文';
+      draft.oninput = function () { invalidate(); repaint(); };
+      draft.onscroll = sync;
+      draft.onkeydown = function (event) {
+        if (event.isComposing || event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return;
+        event.preventDefault();
+        if (!active) run.click();
+      };
+      repaint();
+    }
+    edit.onclick = function () {
+      if (!draft) { beginEdit(); draft.focus(); return; }
+      invalidate();
+      editor.disconnectObserver();
+      editor.remove();
+      draft = editor = mirror = hint = null;
+      pre.classList.remove('sql-editing');
+      edit.textContent = '编辑';
+      edit.title = '临时编辑 SQL，不修改原文';
+    };
+    format.onclick = async function () {
+      beginEdit();
+      var input = draft, before = input.value;
+      format.disabled = true;
+      try {
+        var formatter = await import(new URL('formatter.js', sqlModule).href);
+        if (draft !== input || before !== input.value) return;
+        var after = formatter.formatQuery(before);
+        if (before !== after) {
+          invalidate();
+          input.value = after;
+          repaint();
+        }
+        input.focus();
+      } catch (error) {
+        if (draft === input) hint.textContent = '格式化失败，草稿已保留 · ' + error.message.slice(0, 140);
+      } finally { format.disabled = false; }
+    };
+
     run.onclick = async function () {
       if (active) { active.abort(); return; }
       pre.museumSetCodeExpanded(true);
@@ -47,7 +148,7 @@
       run.setAttribute('aria-label','停止运行 SQL');
       try {
         var module = await import(sqlModule);
-        var result = await module.execute(code.textContent, null, function () {
+        var result = await module.execute(currentSql(), null, function () {
           status.textContent = 'DuckDB-Wasm 正在执行…';
         }, controller.signal);
         var table = document.createElement('table');
@@ -118,7 +219,7 @@
     copy.setAttribute('aria-live', 'polite');
     copy.onclick = function () {
       // textContent preserves the authored text even while hidden or wrapped.
-      var text = code.textContent;
+      var text = pre.museumCurrentSql ? pre.museumCurrentSql() : code.textContent;
       function feedback(ok) {
         copy.textContent = ok ? '已复制' : '复制失败';
         copy.setAttribute('aria-label', ok ? '已复制代码' : '复制失败，请重试');
