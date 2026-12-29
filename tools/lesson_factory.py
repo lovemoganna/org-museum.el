@@ -256,7 +256,7 @@ def gate(root, out, review=None):
                 for lab in meta.get('_labs', []):
                     required_assets.add('labs.css')
                     required_assets.update(
-                        ('ui.js','runtime.js','sql.js','worker.js','sql-wasm-inline.js','sql.js.LICENSE')
+                        ('ui.js','runtime.js',*pipeline.SQL_RUNTIME)
                         if lab['v'] == 1 else ('general.js','general.css','mount.js'))
         for name in required_assets:
             rel = Path('resources/labs')/name

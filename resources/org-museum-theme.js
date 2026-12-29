@@ -6,6 +6,78 @@
   window.orgMuseumThemeBootstrapped = true;
 
   // Shared controls for article and dynamically inserted related-reading code.
+  // Resolve from the theme script, including on nested and archived articles.
+  var sqlModule = document.currentScript && document.currentScript.src
+    ? new URL('labs/sql.js', document.currentScript.src).href : null;
+  function attachSqlRunner(pre, code, copy) {
+    var run = document.createElement('button');
+    run.type = 'button';
+    run.className = 'code-copy-btn code-run-btn';
+    run.textContent = '运行';
+    run.title = '用 DuckDB-Wasm 在浏览器中执行单条只读 SQL';
+    run.setAttribute('aria-label', '运行 SQL');
+    pre.classList.add('museum-runnable');
+    copy.after(run);
+    var panel, active;
+    run.onclick = async function () {
+      if (active) { active.abort(); return; }
+      pre.museumSetCodeExpanded(true);
+      if (window.orgMuseumSyncExpandAll) window.orgMuseumSyncExpandAll();
+      if (panel) panel.remove();
+      panel = document.createElement('section');
+      panel.className = 'museum-query-output';
+      panel.setAttribute('aria-label', 'SQL 运行结果');
+      var status = document.createElement('span');
+      status.setAttribute('role','status');
+      status.textContent = '正在加载 DuckDB-Wasm，首次运行可能需要几秒…';
+      var close = document.createElement('button');
+      close.type = 'button';
+      close.textContent = '关闭结果';
+      close.onclick = function () {
+        if (active) active.abort();
+        panel.remove();
+        run.focus();
+      };
+      var header = document.createElement('div');
+      header.append(status, close);
+      panel.append(header);
+      pre.after(panel);
+      var controller = active = new AbortController();
+      run.textContent = '停止';
+      run.setAttribute('aria-label','停止运行 SQL');
+      try {
+        var module = await import(sqlModule);
+        var result = await module.execute(code.textContent, null, function () {
+          status.textContent = 'DuckDB-Wasm 正在执行…';
+        }, controller.signal);
+        var table = document.createElement('table');
+        function addRow(group, values, tag) {
+          var row = group.insertRow();
+          values.forEach(function (value) {
+            var cell = document.createElement(tag);
+            cell.textContent = value === null ? 'NULL' : String(value);
+            if (tag === 'th') cell.scope = 'col';
+            row.append(cell);
+          });
+        }
+        addRow(table.createTHead(), result.columns, 'th');
+        var body = table.createTBody();
+        result.rows.forEach(function (row) { addRow(body, row, 'td'); });
+        var scroll = document.createElement('div');
+        scroll.className = 'museum-query-grid';
+        scroll.append(table);
+        panel.append(scroll);
+        status.textContent = 'DuckDB-Wasm · ' + result.rows.length + ' 行';
+      } catch (error) {
+        status.textContent = controller.signal.aborted ? '已停止运行' :
+          '未能运行 · ' + (error.line ? '第 ' + error.line + ' 行 · ' : '') + error.message;
+      } finally {
+        active = null;
+        run.textContent = '运行';
+        run.setAttribute('aria-label','运行 SQL');
+      }
+    };
+  }
   var codeSequence = 0;
   window.orgMuseumPrepareCodeBlock = function (pre, code, language) {
     if (pre.dataset.codeControlsReady === '1') return;
@@ -68,6 +140,7 @@
     pre.insertBefore(label, code);
     pre.insertBefore(toggle, code);
     pre.insertBefore(copy, code);
+    if (sqlModule && /^(sql|duckdb)$/i.test(language)) attachSqlRunner(pre, code, copy);
     // Keep short examples readable in context. Explicit fold-all still wins.
     if (window.orgMuseumAllCodeExpanded === undefined && pre.closest('.article-container')) {
       var sample = code.textContent.trim();
@@ -1855,7 +1928,7 @@
     var tables=Array.from(scope.querySelectorAll('table'));
     if(scope.matches&&scope.matches('table'))tables.unshift(scope);
     tables.forEach(function(table){
-      if(table.dataset.museumTableCopy==='1'||!table.closest('.article-container,.museum-md,.related-paper,.related-full')||table.parentElement.closest('table'))return;
+      if(table.closest('.museum-query-output')||table.dataset.museumTableCopy==='1'||!table.closest('.article-container,.museum-md,.related-paper,.related-full')||table.parentElement.closest('table'))return;
       table.dataset.museumTableCopy='1';
       var scroll=table.closest('.museum-table-scroll');
       if(!scroll){scroll=document.createElement('section');scroll.className='museum-table-scroll';scroll.tabIndex=0;scroll.setAttribute('aria-label','表格，可横向滚动');table.before(scroll);scroll.append(table);}

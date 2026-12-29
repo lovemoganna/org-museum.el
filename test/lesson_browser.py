@@ -84,6 +84,37 @@ CHECKS = dict(variable=check_variable, relation=check_relation,
               decision=check_decision, process=check_process)
 
 
+def check_code_run(page, site, notes):
+    href, = [n['href'] for n in notes if '/sql-chunk-index/' in n['href']]
+    requests = []
+    def record(request):
+        if '/labs/duckdb' in request.url:
+            requests.append(request.url)
+    page.on('request', record)
+    page.goto(urljoin(site, href), wait_until='domcontentloaded')
+    block = page.locator('pre.museum-runnable').filter(has_text='sign(-5)').first
+    run = block.get_by_role('button', name='运行 SQL', exact=True)
+    expect(run).to_be_visible()
+    assert not requests, requests
+    assert block.locator('button').all_text_contents()[-2:] == ['复制', '运行']
+    assert not page.locator('pre:not(.museum-runnable) .code-run-btn').count()
+    original = block.locator('code').text_content()
+    run.evaluate('button => {button.click();button.click()}')
+    output = page.get_by_role('region', name='SQL 运行结果')
+    expect(output).to_contain_text('已停止运行')
+    run.click()
+    expect(output.locator('td')).to_have_text(['-1', '0', '1'], timeout=65000)
+    expect(output).to_contain_text('DuckDB-Wasm · 1 行')
+    assert any('duckdb-mvp.wasm' in u for u in requests)
+    expect(output.locator('.museum-table-tools')).to_have_count(0)
+    output.get_by_role('button', name='关闭结果').click()
+    expect(output).to_have_count(0)
+    assert block.locator('code').text_content() == original
+    page.remove_listener('request', record)
+    print('PASS inline SIGN, lazy DuckDB-Wasm, result and close', flush=True)
+
+
+
 def check_sql(page, site, notes):
     for unit, slug in [('sql-win-009', 'sql-chunk-index'),
                        ('sql-join-002', 'sql-chunk-index'),
@@ -125,7 +156,7 @@ def check_sql(page, site, notes):
             run.press('Enter')
             expect(feedback).to_contain_text('A 与 B 的结果不同', timeout=12000)
             expect(root.locator('.lab-actual table')).to_have_count(2)
-            expect(root.locator('.lab-actual').last).to_contain_text('B · SQLite 实际结果')
+            expect(root.locator('.lab-actual').last).to_contain_text('B · DuckDB-Wasm 实际结果')
             expect(root.locator('.lab-actual').first.locator('th.lab-diff')).to_have_count(4)
             expect(root.locator('.lab-actual').last.locator('th.lab-diff')).to_have_count(0)
             other.fill("-- <img src=x>\n" + "SELECT '中文', 10 FROM scores ORDER BY id\n" * 24)
@@ -138,7 +169,7 @@ def check_sql(page, site, notes):
                 return input.scrollTop > 0 && input.scrollTop === mirror.scrollTop &&
                        input.scrollHeight === mirror.scrollHeight;
             }""", timeout=5000)
-        print('PASS', unit, 'SQLite', flush=True)
+        print('PASS', unit, 'DuckDB-Wasm', flush=True)
 
 
 def check_transfer(page, site, notes):
@@ -232,6 +263,7 @@ def test_pages(page, site):
             raise AssertionError((unit, 'overflow', dims))
         print('PASS', unit, kind, 'desktop', width, 'narrow', dims, flush=True)
     page.set_viewport_size({'width': 1440, 'height': 900})
+    check_code_run(page, site, notes)
     check_sql(page, site, notes)
     if any('/name-screening/' in n['href'] for n in notes):
         check_transfer(page, site, notes)

@@ -338,7 +338,27 @@ def parse_lab(value):
     return lab
 
 
+SQL_RUNTIME = ("sql.js", "worker.js", "duckdb.js", "duckdb-mvp.wasm", "duckdb.LICENSE")
+
+
+def audited_duckdb_patterns(relative, text):
+    # Emscripten's strptime patterns for digits and A.M./P.M. resemble UNC paths.
+    # Account only for the reviewed literals in the exact pinned browser bundle.
+    if (relative == "resources/labs/duckdb.js" and
+            hashlib.sha256(text.encode("utf8")).hexdigest() ==
+            "ef3ad064b847a7697edd22f572aa1aff24116e9bf87aa2156d923d5a369acaaa"):
+        return (" ".join([chr(92) * 2 + token + chr(92)
+                          for token in ["d"] * 14 + [".M", ".m"] * 4]))
+    return ""
+
+
 def inject_labs(root, engine, candidate, records):
+    # Plain SQL blocks can run even on sites without declared lessons.
+    # These files are served locally, never linked or fetched on page load.
+    assets = candidate / "resources/labs"
+    assets.mkdir(parents=True, exist_ok=True)
+    for name in SQL_RUNTIME:
+        shutil.copyfile(engine / "resources/labs" / name, assets / name)
     installed = set()
     for record in records:
         if record["status"] != "published":
@@ -349,9 +369,7 @@ def inject_labs(root, engine, candidate, records):
             continue
         versions = {lab["v"] for lab in labs}
         for version in versions - installed:
-            assets = candidate / "resources/labs"
-            assets.mkdir(parents=True, exist_ok=True)
-            files = (("ui.js", "runtime.js", "sql.js", "worker.js", "sql-wasm-inline.js", "sql.js.LICENSE")
+            files = (("ui.js", "runtime.js")
                      if version == 1 else ("general.js", "general.css", "mount.js"))
             for name in ("labs.css", *files):
                 shutil.copyfile(engine / "resources/labs" / name, assets / name)
@@ -938,6 +956,7 @@ def build(root: Path, engine: Path, output: Path, emacs: str):
                 text = path.read_text(encoding="utf-8")
                 baseline = root / path.relative_to(candidate)
                 old = baseline.read_text(encoding="utf-8") if baseline.is_file() else ""
+                old += audited_duckdb_patterns(path.relative_to(candidate).as_posix(), text)
                 # Vendor regexes and already-public examples may mention file:
                 # URLs. Preserve existing artifacts; reject any new findings.
                 for pattern in SECRETS:

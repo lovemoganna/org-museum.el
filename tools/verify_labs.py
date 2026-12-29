@@ -63,7 +63,7 @@ def verify(root, read):
     for rel in ("resources/practice.js", "resources/labs/library.js", "resources/labs/library.css"):
         if read(rel) != (Path(__file__).resolve().parents[1] / rel).read_bytes():
             raise ValueError(f"Version mismatch for {rel}")
-    for name in ("ui.js", "runtime.js", "labs.css", "sql.js", "worker.js", "sql-wasm-inline.js", "mount.js", "general.js", "general.css"):
+    for name in ("ui.js", "runtime.js", "labs.css", *pipeline.SQL_RUNTIME, "mount.js", "general.js", "general.css"):
         rel = "resources/labs/" + name
         if read(rel) != (Path(__file__).resolve().parents[1] / rel).read_bytes():
             raise ValueError(f"Version mismatch for {name}")

@@ -17472,3 +17472,37 @@ pre.org-museum-results, pre.org-museum-results code, .museum-org-result-line { f
 #content .article-container :is(a, code):not(pre *, table *) {
   overflow-wrap: anywhere;
 }
+
+pre.org-museum-code-block.museum-runnable {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+}
+.code-copy-btn.code-run-btn {
+  grid-column: 4;
+  color: var(--museum-accent);
+}
+.museum-query-output {
+  margin: 0 0 1.4em;
+  border-bottom: 1px solid var(--museum-border-soft);
+  font: 400 14px/1.6 var(--font-ui);
+  color: var(--museum-text);
+}
+.museum-query-output > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1em;
+  padding: .65em .9em;
+  overflow-wrap: anywhere;
+  color: var(--museum-text-muted);
+}
+.museum-query-output button {
+  flex: none;
+  border: 0;
+  color: var(--museum-accent);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.museum-query-grid { overflow: auto; max-height: 22rem; }
+.museum-query-grid table { margin: 0; width: 100%; font: 13px/1.6 var(--font-code); }
+.museum-query-grid :is(th, td) { text-align: left; white-space: pre; padding: .55em 1em; }

@@ -31,31 +31,14 @@ SCHEMA = {
 NODE_DRIVER = """
 import {readFileSync} from 'node:fs';
 import {compute} from './resources/labs/runtime.js';
-import init from './resources/labs/sql-wasm-inline.js';
-const {cases, schema} = JSON.parse(readFileSync(0, 'utf8'));
-const db = new (await init()).Database();
-const version = db.exec('SELECT sqlite_version()')[0].values[0][0];
-for (const [table, fields] of Object.entries(schema))
-    db.run('CREATE TABLE ' + table + '(' + fields + ')');
+const {cases} = JSON.parse(readFileSync(0, 'utf8'));
 const results = cases.map(({kind,data,rule,name}) => {
     const before = JSON.stringify(data);
     const result = compute(kind,data,rule);
     if (JSON.stringify(data) !== before) throw Error(name + ': compute mutated input');
-    for (const [table, fields] of Object.entries(schema)) {
-        db.run('DELETE FROM ' + table);
-        const params = fields.split(',').map(() => '?').join(',');
-        for (const row of data[table] || [])
-            db.run('INSERT INTO ' + table + ' VALUES (' + params + ')', row);
-    }
-    const stmt = db.prepare(result.sql);
-    const columns = stmt.getColumnNames();
-    const rows = [];
-    while (stmt.step()) rows.push(stmt.get());
-    stmt.free();
-    return {...result, bundled: {rows, columns}};
+    return result;
 });
-db.close();
-console.log(JSON.stringify({results, version}));
+console.log(JSON.stringify({results}));
 """
 
 
@@ -148,7 +131,7 @@ def run(repo):
     cases = [*declarations(repo), *probes()]
     replay = json.loads(subprocess.run(
         ["node", "--input-type=module", "-e", NODE_DRIVER], cwd=ENGINE,
-        input=json.dumps(dict(cases=cases, schema=SCHEMA)).encode(), stdout=subprocess.PIPE, check=True, timeout=30
+        input=json.dumps(dict(cases=cases)).encode(), stdout=subprocess.PIPE, check=True, timeout=30
     ).stdout)
     db = duckdb.connect(":memory:", config={"enable_external_access": "false", "threads": "1"})
     sqlite = sqlite3.connect(":memory:")
@@ -168,14 +151,15 @@ def run(repo):
         if case["origin"] == "org":
             compare(case["expected"], expected, label + " declaration", kind)
         compare(result["rows"], expected, label + " JS", kind)
+        actual = db.execute(result["sql"])
         cursor = sqlite.execute(result["sql"])
-        if not [col[0] for col in cursor.description] == result["columns"] == result["bundled"]["columns"]:
+        if not [col[0] for col in cursor.description] == result["columns"] == [col[0] for col in actual.description]:
             raise AssertionError(f"{label} runtime columns differ from SQL")
         compare(cursor.fetchall(), expected, label + " SQLite", kind)
-        compare(result["bundled"]["rows"], expected, label + " sql.js", kind)
+        compare(actual.fetchall(), expected, label + " DuckDB", kind)
     print(json.dumps(dict(passed=len(cases), seed=SEED, by_origin=Counter(c["origin"] for c in cases),
                           by_kind=Counter(c["kind"] for c in cases), duckdb=duckdb.__version__,
-                          sqlite=sqlite3.sqlite_version, bundled_sqlite=replay["version"],
+                          sqlite=sqlite3.sqlite_version,
                           node=subprocess.check_output(["node", "-v"], text=True).strip())))
 
 
