@@ -56,18 +56,73 @@ function boundedExamples(sql, core, fail) {
   for (const m of core.matchAll(/\b(range|generate_series|lpad|rpad|format)\s*\(/gi)) {
     const call = sql.slice(m.index);
     if (/^(range|generate_series)$/i.test(m[1])) {
+      if (/^generate_series\s*\(\s*date\s*'(\d{4}-\d\d)-\d\d'\s*,\s*date\s*'\1-\d\d'\s*,\s*interval\s*'1 day'\s*\)/i.test(call)) continue;
       if (!/^\w+\s*\(\s*-?\d{1,3}(?:\s*,\s*-?\d{1,3})?\s*\)/.test(call))
         fail('序列示例只接受一至两个三位以内的整数。', m.index);
     } else if (/^format$/i.test(m[1])) {
       if (!/^format\s*\(\s*'(?:[a-zA-Z0-9 _-]|\{\}){1,32}'\s*,/i.test(call))
         fail('FORMAT 只支持短文本和空占位符。', m.index);
-    } else if (!/^\w+\s*\(\s*'[^'\r\n]{0,64}'\s*,\s*\d{1,3}\s*,\s*'[^'\r\n]{1,8}'\s*\)/.test(call)) {
+    } else if (!/^\w+\s*\(\s*(?:'[^'\r\n]{0,64}'|id::varchar|dept)\s*,\s*\d{1,3}\s*,\s*'[^'\r\n]{1,8}'\s*\)/i.test(call)) {
       fail('填充示例需要短字符串和三位以内的整数长度。', m.index);
     }
   }
 }
 
-function checked(query, inline) {
+const sampleWords = new Set(`
+SIGNUP_DATE E REGEXP_FULL_MATCH TO_TIMESTAMP TIMEZONE
+ACCOUNT_COUNT ALL_SHARE AMOUNTS APPROX_N APPROX_P90 AT_LEAST_TARGET AT_MOST_TARGET AVERAGE
+BASE10_LOG BLOCKED_ID BOUNDARIES BUCKET BUCKET_START CD CHANGE_AMOUNT CHANGE_RATE
+CHECKIN_DATE CLASSES CLASS_ID CLEAN_NAME CLOCK_TEXT CODE_OK COMPACT_NAME CONCAT_WS
+CONTAINS_6000 CONTAINS_DIGITS CONTINUOUS_Q COVARIANCE CUMULATIVE_CHANGE CUSTOMERS CUSTOMER_ID DAILY
+DATE_ADD DATE_PART DAYOFWEEK DAYS DEMO_DIRTY DEMO_EMPLOYEES DEMO_EVENTS DEMO_NESTED
+DEMO_SALARY_HISTORY DEPT_EXTRACTED DEPT_LABEL DEPT_SHARE DEPT_TEXT DETAIL DIRECTION DISCRETE_P90
+DISTANCE DISTINCT_SORTED DOCS DOMAIN DOMAIN_OK DOUBLED DOW EDITS
+EMAIL EMPLOYEES EMPLOYEE_CODE ENDS_WITH EPOCH_MS EQUAL_TARGET EVENT_AT EVENT_ID
+EVIDENCE_ID EXACT_N EXACT_P90 F FIAT_ORDER_ID FIAT_TRANSACTIONS G GAP_MINUTES
+GROUPING_ID GROWTH_RATE H HALF_SALARY HAS_LI HIGHEST_PAID HIGH_SCORE_STUDENTS HIRES
+HISTORICAL_SALARY HISTORY INCREASED INTENDED INTERPRETED_STAGE ISODOW ISO_DOW J
+JARO_WINKLER_SIMILARITY KEYS_LIST KEY_TEXT LABEL LAST_DAY LAST_HOUR_SUM LAST_SALARY LAST_THREE_SUM
+LATEST_SALARY LEFT_CLEAN LIST_CONCAT LIST_EXTRACT LN LOCAL_NAME LOG10 LOWERCASE
+LOWEST_PAID LTRIM M MAGNITUDE MAIN MEDIAN_SALARY MONTH_END MONTH_START
+MOST_COMMON_DEPT MOVING_AVG NATURAL_LOG NET_FLOW NEW_SESSION NOT_EQUAL NOT_IN ORDER_STAGE_HISTORY
+P1 P2 PADDED_DEPT PARTS POP_SD POP_VAR POSITION PR
+PRECHECK_AT PREFIX_OK PREVIOUS_AT PROBATION_END QUALIFYING QUANTILE_DISC RANDOM_SCORE RAW_NAME
+RAW_SALARY RECORDED_AT RECORDS REDUCED RELATION RELATION_TYPE REMAINDER REPORT_MONTH
+RIGHT_CLEAN RTRIM RULE_VERSION SAFE_EXCLUSION SALARY_EXTRACTED SAMPLE_SD SAMPLE_VAR SECOND
+SESSION_NO SIMILARITY SIMPLE_RATE SOURCE_NODE SQUARED_DEVIATION STARTS_WITH STATUS STDDEV_POP
+STUDENTS TARGET TARGET_NODE TRADE_COUNT TRADE_NODE TRANSACTIONS TRANSACTION_ID UID
+UNDEFINED_RATE UNIX_MILLISECONDS UNIX_SECONDS UNPARENTHESIZED UPPERCASE USERS USER_COUNT USER_NODE
+UTC_AGAIN UTC_AT UTC_CLOCK VALID_FROM VALID_TO VARIANCE VAR_POP WEIGHTED_RATE
+WHOLE_UNITS
+`.trim().split(/\s+/));
+
+let loadedGroup;
+async function seed(group) {
+  if (loadedGroup === group) return;
+  if (loadedGroup) throw Error('切换样例需要新的数据库。');
+  const response = await fetch(new URL('datasets.json', self.location.href));
+  if (!response.ok) throw Error('无法加载离线样例。');
+  const groups = await response.json();
+  if (!Object.hasOwn(groups, group)) throw Error('未知示例数据集。');
+  for (const [name, [schema, rows]] of Object.entries(groups[group])) {
+    const fields = schema.split(',');
+    if (!/^[a-z_]+$/.test(name) ||
+        !fields.every(f => /^[a-z_]+ (INTEGER|BIGINT|DOUBLE|VARCHAR|DATE|TIMESTAMP)$/.test(f)))
+      throw Error('无效的示例表结构。');
+    connection.query('CREATE TABLE ' + name + '(' + schema + ')');
+    const insert = connection.prepare('INSERT INTO ' + name + ' VALUES (' +
+      fields.map(() => '?').join(',') + ')');
+    try { for (const row of rows) insert.query(...row); }
+    finally { insert.close(); }
+  }
+  if (group === 'employees') connection.query(
+    "CREATE VIEW demo_nested AS SELECT e.id,e.name,e.dept,e.salary,n.history::INTEGER[] AS salary_history," +
+    "CASE WHEN n.bonus IS NULL THEN MAP(['base'],[e.salary]) ELSE MAP(['base','bonus'],[e.salary,n.bonus]) END AS compensation," +
+    "struct_pack(dept:=e.dept,salary:=e.salary) AS employee_info FROM demo_employees e JOIN nested_values n USING(id)");
+  loadedGroup = group;
+}
+
+function checked(query, inline, group) {
   if (query.length > 12000) throw Error('代码块过长，请只保留一条查询。');
   if (inline) query = uncomment(query);
   const sql = query.trimEnd().replace(/;$/, '');
@@ -91,18 +146,18 @@ function checked(query, inline) {
       throw Error('不支持写入。');
     if (/\bwith\s+recursive\b/i.test(core))
       throw Error('浏览器只支持非递归查询。');
-    if (/\bfrom\s+(demo_\w+|main\b|users\b|students\b|customers\b|transactions\b|order_stage_history\b)/i.test(core)
-        || (/^\s*select\b/i.test(core) && /\bfrom\s+account\b/i.test(core)))
+    if (!group && (/\bfrom\s+(demo_\w+|main\b|users\b|students\b|customers\b|transactions\b|order_stage_history\b)/i.test(core)
+        || (/^\s*select\b/i.test(core) && /\bfrom\s+account\b/i.test(core))))
       throw Error('本段依赖尚未装载的示例表，请使用含 VALUES 的独立查询。');
   }
   if (!(inline ? /^\s*(select|with|values|pivot|unpivot)\b/i : /^\s*select\b/i).test(core))
     fail('只支持独立只读查询，不能建表、写入或访问文件。', Math.max(0, core.search(/\S/)));
   if (inline) boundedExamples(sql, core, fail);
-  const invalid = (inline ? core.replace(/[{}]/g, ' ') : core).search(/[^\w\s.,:()[\]=<>!+*/%-]|--|\/\*/);
+  const invalid = (inline ? core.replace(/[{}]/g, ' ').replace(/\|\|/g, '  ') : core).search(/[^\w\s.,:()[\]=<>!+*/%-]|--|\/\*/);
   if (invalid >= 0) fail(inline ? '不支持该符号或块注释，请使用单条查询。' : '仅支持单条只读查询，不能包含注释或其他语句。', invalid);
   if ((core.match(/\bselect\b/gi) || []).length > 4) throw Error('查询最多可包含 4 个 SELECT。');
   for (const match of core.matchAll(/[a-z_]\w*/gi))
-    if (!words.has(match[0].toUpperCase()) && !(inline && examples.has(match[0].toUpperCase()))) fail('实验不支持该名称或函数：' + match[0], match.index);
+    if (!words.has(match[0].toUpperCase()) && !(group && sampleWords.has(match[0].toUpperCase())) && !(inline && examples.has(match[0].toUpperCase()))) fail('实验不支持该名称或函数：' + match[0], match.index);
   return sql;
 }
 
@@ -129,7 +184,9 @@ self.onmessage = async ({data:{prepare,sql,data}}) => {
       self.postMessage({ready:true});
       return;
     }
-    const query = checked(sql, data == null);
+    const group = data?.museumDataset;
+    const query = checked(sql, data == null || !!group, group);
+    if (group) await seed(group);
     for (const [name, schema] of Object.entries(schemas)) {
       if (!data || !Object.hasOwn(data, name)) continue;
       connection.query('CREATE TABLE ' + name + '(' + schema + ')');

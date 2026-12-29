@@ -148,7 +148,8 @@
       run.setAttribute('aria-label','停止运行 SQL');
       try {
         var module = await import(sqlModule);
-        var result = await module.execute(currentSql(), null, function () {
+        var group = pre.dataset.museumDataset;
+        var result = await module.execute(currentSql(), group ? {museumDataset:group} : null, function () {
           status.textContent = 'DuckDB-Wasm 正在执行…';
         }, controller.signal);
         var table = document.createElement('table');
@@ -168,7 +169,7 @@
         scroll.className = 'museum-query-grid';
         scroll.append(table);
         panel.append(scroll);
-        status.textContent = 'DuckDB-Wasm · ' + result.rows.length + ' 行';
+        status.textContent = 'DuckDB-Wasm · ' + result.rows.length + ' 行' + (group ? ' · 示例数据 ' + group : '');
       } catch (error) {
         status.textContent = controller.signal.aborted ? '已停止运行' :
           '未能运行 · ' + (error.line ? '第 ' + error.line + ' 行 · ' : '') + error.message;
@@ -241,7 +242,7 @@
     pre.insertBefore(label, code);
     pre.insertBefore(toggle, code);
     pre.insertBefore(copy, code);
-    if (sqlModule && /^(sql|duckdb)$/i.test(language)) attachSqlRunner(pre, code, copy);
+    if (sqlModule && pre.dataset.museumRun !== "no" && /^(sql|duckdb)$/i.test(language)) attachSqlRunner(pre, code, copy);
     // Keep short examples readable in context. Explicit fold-all still wins.
     if (window.orgMuseumAllCodeExpanded === undefined && pre.closest('.article-container')) {
       var sample = code.textContent.trim();
@@ -2533,7 +2534,7 @@
     var article = document.querySelector('article.article-container');
     var heading = article && article.querySelector('h1.title');
     if (!heading || article.querySelector('.museum-sql-study')) return;
-    var count = article.querySelectorAll('pre.src-sql, pre.src-duckdb').length;
+    var count = article.querySelectorAll('pre.src-sql:not([data-museum-run="no"]), pre.src-duckdb:not([data-museum-run="no"])').length;
     if (!count) return;
     var target = new URL('/DuckDB_Editor_Pro/', location.origin);
     target.searchParams.set('tutorial', decodeURIComponent(location.pathname.slice('/org-notes/'.length)));

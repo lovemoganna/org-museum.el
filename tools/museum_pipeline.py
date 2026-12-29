@@ -352,11 +352,92 @@ def audited_duckdb_patterns(relative, text):
     return ""
 
 
+DATASETS = {
+    "employees": ("demo_employees", "demo_salary_history", "demo_events", "demo_dirty", "demo_nested"),
+    "accounts": ("account", "transactions"),
+    "fiat": ("users", "fiat_transactions"),
+    "students": ("students", "classes"),
+    "customers": ("customers",),
+    "orders": ("order_stage_history",),
+}
+TABLE_GROUP = {table: group for group, tables in DATASETS.items() for table in tables}
+SAMPLE_SCHEMA = {
+    "nested_values": "id INTEGER,history VARCHAR,bonus INTEGER",
+    "demo_employees": "id INTEGER,name VARCHAR,dept VARCHAR,salary INTEGER,hire_date DATE,checkin_at TIMESTAMP,bonus_rate DOUBLE",
+    "demo_salary_history": "id INTEGER,pay_month DATE,salary INTEGER",
+    "demo_events": "event_id INTEGER,id INTEGER,event_at TIMESTAMP,change_amount INTEGER",
+    "demo_dirty": "id INTEGER,raw_name VARCHAR,dept VARCHAR,raw_salary VARCHAR,raw_checkin VARCHAR,email VARCHAR,employee_code VARCHAR",
+    "account": "account_id VARCHAR,currency VARCHAR,balance INTEGER",
+    "transactions": "transaction_id VARCHAR,account_id VARCHAR,transaction_time DATE,amount DOUBLE",
+    "users": "uid BIGINT,user_name VARCHAR",
+    "fiat_transactions": "fiat_order_id VARCHAR,uid VARCHAR,amount DOUBLE,status VARCHAR",
+    "students": "id INTEGER,name VARCHAR,class_id INTEGER,score INTEGER",
+    "classes": "id INTEGER,name VARCHAR",
+    "customers": "customer_id INTEGER,name VARCHAR,city VARCHAR,status VARCHAR,signup_date VARCHAR",
+    "order_stage_history": "order_id VARCHAR,interpreted_stage VARCHAR,evidence_id VARCHAR,rule_version VARCHAR,valid_from TIMESTAMP,valid_to TIMESTAMP,recorded_at TIMESTAMP"
+}
+
+
+def sample_database(engine):
+    from datetime import date, datetime
+    source = (engine / "resources/labs/datasets.org").read_text("utf8")
+    groups = {key: {} for key in DATASETS}
+    seen = set()
+    for name, body in re.findall(r"(?mi)^#\+name: (\w+)\n((?:\|.*\|\n?)+)", source):
+        if name not in SAMPLE_SCHEMA or name in seen:
+            raise Invalid("Unexpected sample table " + name)
+        seen.add(name)
+        schema = SAMPLE_SCHEMA[name]
+        fields, types = zip(*(field.split() for field in schema.split(",")))
+        lines = [line[1:-1].split("|") for line in body.splitlines() if not line.startswith("|-")]
+        if tuple(v.strip() for v in lines[0]) != fields or not 2 <= len(lines) <= 101:
+            raise Invalid("Invalid sample schema or row count for " + name)
+        rows = []
+        try:
+            for line in lines[1:]:
+                row = [json.loads(v) for v in line]
+                for value, kind in zip(row, types, strict=True):
+                    if value is None:
+                        continue
+                    if kind in ("INTEGER", "BIGINT", "DOUBLE"):
+                        if type(value) not in (int, float) or not abs(value) < 2**31 or (kind != "DOUBLE" and type(value) is not int):
+                            raise ValueError
+                    elif not isinstance(value, str) or len(value) > 128:
+                        raise ValueError
+                    elif kind == "DATE":
+                        date.fromisoformat(value)
+                    elif kind == "TIMESTAMP":
+                        datetime.fromisoformat(value)
+                rows.append(row)
+        except ValueError as exc:
+            raise Invalid("Invalid sample data for " + name) from exc
+        groups["employees" if name == "nested_values" else TABLE_GROUP[name]][name] = [schema, rows]
+    if seen != set(SAMPLE_SCHEMA):
+        raise Invalid("Missing sample tables")
+    return json.dumps(groups, ensure_ascii=False, allow_nan=False).encode()
+
+
+def sql_dataset(sql):
+    # Conservative inference only. Never turn user SQL into a resource path.
+    core = re.sub(r"'(?:''|[^'])*'|--[^\n]*|/\*.*?\*/", " ", sql, flags=re.S).strip().lower()
+    if not re.match(r"(select|with|pivot|unpivot)\b", core) or ";" in core.rstrip(";"):
+        return None
+    local = set(re.findall(r"(?:\bwith|,)\s*(\w+)\s*(?:\([^()]*\)\s*)?as\s*\(", core))
+    groups = set()
+    for main, name in re.findall(r"\b(?:from|join|pivot|unpivot)\s+(main\s*\.\s*)?(\w+)\b(?!\s*[.(])", core):
+        if not main and name in local:
+            continue
+        if name in TABLE_GROUP:
+            groups.add(TABLE_GROUP[name])
+    return next(iter(groups)) if len(groups) == 1 else None
+
+
 def inject_labs(root, engine, candidate, records):
     # Plain SQL blocks can run even on sites without declared lessons.
     # These files are served locally, never linked or fetched on page load.
     assets = candidate / "resources/labs"
     assets.mkdir(parents=True, exist_ok=True)
+    (assets / "datasets.json").write_bytes(sample_database(engine))
     for name in SQL_RUNTIME:
         shutil.copyfile(engine / "resources/labs" / name, assets / name)
     installed = set()
@@ -808,9 +889,13 @@ def format_article_sql(site: Path, engine: Path):
     def replace(match):
         source = html.unescape(match[3])
         output = formatted[source]
-        if output == source:
-            return match[0]
         opening = match[1]
+        if 'data-museum-run="no"' not in opening and 'data-museum-dataset=' not in opening:
+            group = sql_dataset(source)
+            if group:
+                opening = opening[:-1] + f' data-museum-dataset="{group}">'
+        if output == source:
+            return opening + match[2] + match[3] + match[4]
         sample = source.strip()
         if len(sample) <= 480 and sample.count("\n") < 8 and 'data-museum-short=' not in opening:
             opening = opening[:-1] + ' data-museum-short="1">'
@@ -837,7 +922,7 @@ def write_sql_catalog(site: Path):
             if tag == "article" and "article-container" in classes:
                 self.inside = True
                 self.title = values.get("data-page-title") or ""
-            if self.inside and tag == "pre" and {"src-sql", "src-duckdb"}.intersection(classes):
+            if self.inside and tag == "pre" and values.get("data-museum-run") != "no" and {"src-sql", "src-duckdb"}.intersection(classes):
                 self.count += 1
 
         def handle_endtag(self, tag):

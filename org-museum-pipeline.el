@@ -69,6 +69,35 @@ The validated, disposable note-assets directory contains no indexed pages."
       html
     (apply original file args)))
 
+(defun org-museum-pipeline--sql-controls (original block contents info)
+  "Forward literal SQL headers without invoking Babel."
+  (let ((output (funcall original block contents info)))
+    (if (not (member (downcase (or (org-element-property :language block) ""))
+                     '("sql" "duckdb")))
+        output
+      (let ((args (split-string (or (org-element-property :parameters block) "")))
+            dataset run)
+        (while args
+          (pcase (pop args)
+            (":dataset"
+             (when dataset (error "Duplicate :dataset"))
+             (setq dataset (pop args))
+             (unless (member dataset '("employees" "accounts" "fiat" "students" "customers" "orders"))
+               (error "Unknown SQL :dataset %s" dataset)))
+            (":run"
+             (when run (error "Duplicate :run"))
+             (setq run (pop args))
+             (unless (member run '("yes" "no")) (error "Expected :run yes or no")))))
+        (if (or dataset (equal run "no"))
+            (replace-regexp-in-string
+             "<pre[^>]*>"
+             (lambda (tag)
+               (concat (substring tag 0 -1)
+                       (if (equal run "no") " data-museum-run=\"no\">"
+                         (format " data-museum-dataset=\"%s\">" dataset))))
+             output t t)
+          output)))))
+
 (defun org-museum-pipeline-build (root output legacy-file)
   "Build ROOT source notes into OUTPUT, merging LEGACY-FILE metadata.
 ROOT is a disposable build directory; OUTPUT already contains legacy files.
@@ -93,6 +122,7 @@ Code blocks are not evaluated.  Only this process receives the adapters."
   (setq org-museum-pipeline--page-paths (make-hash-table :test 'eq)
         org-museum-pipeline--outputs (make-hash-table :test 'equal)
         org-museum-pipeline--aliases (make-hash-table :test 'eq))
+  (advice-add 'org-html-src-block :around #'org-museum-pipeline--sql-controls)
   (advice-add 'org-museum--build-page-id-aliases :around #'org-museum-pipeline--alias-index)
   (advice-add 'org-museum--find-page-by-path :around #'org-museum-pipeline--find-page)
   (dolist (lookup '(org-museum--find-page-by-path org-museum--find-page-by-expanded-path))
@@ -109,6 +139,7 @@ Code blocks are not evaluated.  Only this process receives the adapters."
     (dolist (lookup '(org-museum--find-page-by-path org-museum--find-page-by-expanded-path))
       (advice-remove lookup #'org-museum-pipeline--skip-attachment))
     (advice-remove 'org-museum--find-page-by-path #'org-museum-pipeline--find-page)
+    (advice-remove 'org-html-src-block #'org-museum-pipeline--sql-controls)
     (advice-remove 'org-museum--build-page-id-aliases #'org-museum-pipeline--alias-index)
     (setq org-museum-pipeline--page-paths nil
           org-museum-pipeline--outputs nil

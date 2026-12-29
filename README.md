@@ -1,5 +1,29 @@
 # org-museum.el
 
+## 在 Emacs 中控制 SQL 样例
+
+通过 museum_pipeline 发布时，普通 sql 和 duckdb 源块会按 FROM 或 JOIN 引用的已登记表名自动绑定示例数据。只有点击“运行”才会加载数据，结果旁显示数据集名。每次运行使用独立 DuckDB-Wasm 内存数据库，编辑草稿不修改 Org 文件，也不会重新选择数据集。
+
+```org
+#+begin_src sql
+SELECT name, salary FROM demo_employees ORDER BY id;
+#+end_src
+
+#+begin_src sql :dataset employees
+SELECT count(*) FROM demo_events;
+#+end_src
+
+#+begin_src sql :run no
+SELECT * FROM account;
+#+end_src
+```
+
+- 默认自动匹配单个数据集。显式 `:dataset` 优先，适合希望在草稿中改查同组表的示例。
+- `:run no` 优先级最高，保留格式化展示、折叠和复制，关闭正文的编辑和运行。请将参数直接写在源块起始行上。
+- `employees` 包含 demo_employees、demo_salary_history、demo_events、demo_dirty、demo_nested。`accounts` 包含 account、transactions。`fiat` 包含 users、fiat_transactions。`students` 包含 students、classes。`customers` 和 `orders` 分别提供 customers 和 order_stage_history。
+- 在 [datasets.org](resources/labs/datasets.org) 中维护虚构数据，表结构由发布器校验。不要写入真实个人资料。新增表、字段或 SQL 函数需要同步审查白名单。
+- 查询仍受只读、单语句和函数白名单限制。自动匹配仅识别常见的未加引号的表引用，不推断跨组查询。JSON 和命名时区扩展未启用。
+
 ## Org 表格单元格换行
 
 表格每行仍写在同一个物理行里；需要明确分行时，在单元格中使用 Org 原生导出片段：

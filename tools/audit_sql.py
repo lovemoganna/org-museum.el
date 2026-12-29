@@ -3,10 +3,11 @@ import argparse
 import html
 import json
 import os
+import re
 from pathlib import Path
 from collections import Counter
 from playwright.sync_api import sync_playwright
-from museum_pipeline import SQL_BLOCK
+from museum_pipeline import SQL_BLOCK, sample_database
 
 
 def audit(site, assets):
@@ -14,7 +15,11 @@ def audit(site, assets):
     for page in sorted((site / 'pages').rglob('*.html')):
         text = page.read_text('utf8')
         for index, block in enumerate(SQL_BLOCK.finditer(text), 1):
-            samples.append(dict(page=page.relative_to(site).as_posix(), block=index,
+            if 'data-museum-run="no"' in block[1]:
+                continue
+            binding = re.search(r'data-museum-dataset="(\w+)"', block[1])
+            group = binding[1] if binding else None
+            samples.append(dict(dataset=group, page=page.relative_to(site).as_posix(), block=index,
                                 sql=html.unescape(block[3])))
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv('MUSEUM_TEST_CHROMIUM') or None)
@@ -25,6 +30,10 @@ def audit(site, assets):
             url = route.request.url
             if url == origin:
                 route.fulfill(content_type='text/html', body='<title>Offline SQL audit</title>')
+            elif url == origin + 'datasets.json':
+                path = assets / 'datasets.json'
+                route.fulfill(content_type='application/json', body=path.read_bytes() if path.exists()
+                              else sample_database(assets.parents[1]))
             elif url in files:
                 route.fulfill(path=files[url])
             else:
@@ -42,24 +51,26 @@ def audit(site, assets):
             });
           }
           const rows=[];
-          for (const sql of queries) {
+          let previous;
+          for (const {sql,dataset,index} of queries.sort((a,b)=>String(a.dataset).localeCompare(String(b.dataset)))) {
+            if (previous !== dataset) { worker?.terminate(); worker=null; previous=dataset; }
             if(!worker) {
               worker=new Worker('/worker.js');
               const reply=await ask({prepare:true},60000);
               if (!reply.ready) throw Error(reply.error);
             }
             try {
-              const r=await ask({sql,data:null},5000);
-              rows.push(r.error ? {error:r.error.split('\\n')[0],line:r.line} :
+              const r=await ask({sql,data:dataset ? {museumDataset:dataset} : null},5000);
+              rows[index] = (r.error ? {error:r.error.split('\\n')[0],line:r.line} :
                         {count:r.rows.length,columns:r.columns.length});
             } catch(e) {
               if(e.message!=='timeout') throw e;
-              rows.push({error:'timeout'});
+              rows[index] = {error:'timeout'};
             }
           }
           worker?.terminate();
           return rows;
-        }""", [item['sql'] for item in samples])
+        }""", [dict(index=i, **item) for i,item in enumerate(samples)])
         browser.close()
     return [dict(**s, **r) for s,r in zip(samples,results,strict=True)]
 

@@ -60,6 +60,8 @@ def verify_inventory(root, read):
 
 def verify(root, read):
     catalog = verify_inventory(root, read)
+    if read("resources/labs/datasets.json") != pipeline.sample_database(Path(__file__).resolve().parents[1]):
+        raise ValueError("Sample database mismatch")
     for rel in ("resources/practice.js", "resources/labs/library.js", "resources/labs/library.css"):
         if read(rel) != (Path(__file__).resolve().parents[1] / rel).read_bytes():
             raise ValueError(f"Version mismatch for {rel}")
