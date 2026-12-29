@@ -9,10 +9,13 @@ global.self = global;
 global.location = {href:'http://localhost/worker.js'};
 global.postMessage = value => {answer=value;};
 global.importScripts = filename => {
-  assert.equal(filename, './duckdb.js');
+  assert.ok(['./duckdb.js','./parquet.js'].includes(filename));
   require(path.join(root, filename));
 };
 global.fetch = async url => {
+  if (String(url) === 'http://localhost/datasets.json') return new Response(JSON.stringify({
+    fiat:{users:['uid BIGINT,user_name VARCHAR',[[1,'Alice'],[2,'Bob']]]}
+  }));
   assert.equal(url.url || String(url), 'http://localhost/duckdb-mvp.wasm');
   return new Response(fs.readFileSync(path.join(root,'duckdb-mvp.wasm')),
                       {headers:{'Content-Type':'application/wasm'}});
@@ -139,6 +142,30 @@ async function testDeadlines() {
   assert.equal((await run("\nSELECT 'hello',\n  unsupported FROM orders")).line, 3);
   assert.equal((await run('SELECT id\r\nFROM orders\r\n-- comment')).line, 3);
   assert.equal((await run('SELECT id FROM accounts')).line, undefined);
+  assert.equal(self.museumParquet, undefined);
+  const csv = await inline("SELECT * FROM read_csv('fixtures/users.csv')");
+  assert.deepEqual(csv.rows,[[1,'Alice'],[2,'Bob']]);
+  assert.equal(self.museumParquet, undefined);
+  const parquet = await inline("SELECT * FROM read_parquet('fixtures/users.parquet')");
+  assert.deepEqual(parquet.rows,csv.rows);
+  const bytes = self.museumParquet.write(['id'],[[42]]);
+  assert.equal(Buffer.from(bytes).subarray(0,4).toString(),'PAR1');
+  assert.equal(Buffer.from(bytes).subarray(-4).toString(),'PAR1');
+  for (const ext of ['csv','parquet']) {
+    const out = await inline("COPY (SELECT 42 AS ID) TO 'chunk_demo."+ext+"' ("+
+      (ext==='csv'?'HEADER':'FORMAT PARQUET')+"); SELECT * FROM read_"+ext+"('chunk_demo."+ext+"')");
+    assert.deepEqual(out.results[1].rows,[[42]]);
+  }
+  for (const sql of [
+    "SELECT * FROM read_csv('fixtures/../users.csv')",
+    "SELECT * FROM read_parquet('https://example.invalid/users.parquet')",
+    "SELECT * FROM read_csv('fixtures/users.csv', filename=true, sample_size=99)",
+    "COPY (SELECT 1 AS id) TO 'other.csv' (HEADER)",
+    "SELECT * FROM read_csv('chunk_demo.csv')",
+    "SELECT * FROM read_csv('fixtures/users.csv') JOIN read_csv('secret.csv') USING(uid)",
+    "SELECT * FROM read_parquet('fixtures/users.csv')"
+  ]) assert.ok((await inline(sql)).error,sql);
+  console.log('files: CSV, real Parquet, round trips, lazy load and path restrictions passed');
   await testDeadlines();
   console.log('worker: initialization, separate load/execution deadlines and error lines passed');
 })().catch(error => {console.error(error);process.exitCode=1;});

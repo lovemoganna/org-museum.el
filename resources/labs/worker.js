@@ -122,6 +122,105 @@ async function seed(group) {
   loadedGroup = group;
 }
 
+// Fixed virtual filenames only. DuckDB's external access stays disabled.
+// Sources are trusted Org samples, never URLs or file handles from an article.
+const csvInputs = new Map([
+  ['fixtures/users.csv', 'SELECT uid,user_name FROM users ORDER BY uid'],
+  ['fixtures/employees.csv', 'SELECT id,name,dept,salary FROM demo_employees ORDER BY id'],
+  ['fixtures/employees_dirty.csv', 'SELECT * FROM demo_dirty ORDER BY id'],
+  ['fixtures/employees_bad.csv', "SELECT id,name,dept,salary::VARCHAR AS salary FROM demo_employees UNION ALL SELECT 4,'David','Tech','N/A'"],
+  ...['08','09','10'].map(m => ['fixtures/salary_' + m + '.csv',
+    'SELECT * FROM demo_salary_history WHERE month(pay_month)=' + m + ' ORDER BY id'])
+]);
+const csvOutputs = ['output/employees.csv','chunk_demo.csv','chunk_a.csv'];
+const parquetSchemas = new Map([
+  ['fixtures/users.parquet', 'uid BIGINT,user_name VARCHAR'],
+  ['output/salary_history.parquet', 'id INTEGER,pay_month DATE,salary INTEGER'],
+  ['chunk_demo.parquet', 'id INTEGER']
+]);
+const allowedPaths = [...csvInputs.keys(), ...csvOutputs].map(p => "'" + p + "'").join(',');
+const sampleFiles = ['fixtures/salary_08.csv','fixtures/salary_09.csv','fixtures/salary_10.csv'];
+
+function planFile(part, state) {
+  const sql = part.sql;
+  const copy = /^copy\s*\(\s*([\s\S]+?)\s*\)\s+to\s+'([^']+)'\s*\(\s*(format\s+parquet|(?:format\s+csv\s*,\s*)?header(?:\s+true)?)\s*\)$/i.exec(sql);
+  if (copy) {
+    const [,source,path,format] = copy;
+    const parquet = /parquet/i.test(format);
+    if (!(parquet ? parquetSchemas.has(path) && !path.startsWith('fixtures/') : csvOutputs.includes(path)))
+      throw Error('仅支持已登记的内存输出文件。');
+    const local = /^select\s+\d{1,8}\s+as\s+id$/i.test(source);
+    const salary = /^select\s+\*\s+from\s+demo_salary_history(?:\s+order\s+by\s+id\s*,\s*pay_month)?$/i.test(source);
+    const employees = /^select\s+id\s*,\s*name\s*,\s*dept\s*,\s*salary\s+from\s+demo_employees(?:\s+order\s+by\s+id)?$/i.test(source);
+    if (!(path.startsWith('chunk_') ? local : parquet ? salary : employees))
+      throw Error('请使用与内存输出文件匹配的示例字段。');
+    if (state.outputs.has(path)) throw Error('同一文件每次只能生成一次。');
+    state.outputs.add(path);
+    return {label:'COPY', path, source, parquet, group:local ? null : 'employees'};
+  }
+  if (/^select\s+\*\s+from\s+demo_reject_errors$/i.test(sql) && state.rejects)
+    return {label:'SELECT', query:sql};
+  const match = /^(?:(describe|summarize)\s+)?(select\s+[\s\S]*?\s+from\s+)read_(csv|parquet)\s*\(\s*'([^']+)'([^()]*)\)([\s\S]*)$/i.exec(sql);
+  if (!match) throw Error('文件实验仅支持已登记的 CSV 和 Parquet 样例。');
+  const [,prefix,head,kind,path,options,tail] = match;
+  const parquet = kind.toLowerCase() === 'parquet';
+  const multi = path === 'fixtures/salary_*.csv';
+  if (!(parquet ? parquetSchemas.has(path) : csvInputs.has(path) || multi || csvOutputs.includes(path)) ||
+      (!path.startsWith('fixtures/') && !state.outputs.has(path)))
+    throw Error('文件未登记或尚未在本段生成。');
+  const opts = options.replace(/\s/g,'').toLowerCase();
+  let args = '';
+  if (!parquet && opts) {
+    if ([',header=true',',filename=true',',header=true,filename=true',',header=true,union_by_name=true'].includes(opts))
+      args = opts;
+    else if (path === 'fixtures/employees_dirty.csv' && opts === ",header=true,types={'employee_code':'varchar'}")
+      args = ",header=true,types={'employee_code':'VARCHAR'}";
+    else if (path === 'fixtures/employees_bad.csv' && opts === ",header=true,columns={'id':'integer','name':'varchar','dept':'varchar','salary':'integer'},store_rejects=true,rejects_table='demo_reject_errors',rejects_scan='demo_reject_scans'") {
+      state.rejects = true;
+      args = ",header=true,columns={'id':'INTEGER','name':'VARCHAR','dept':'VARCHAR','salary':'INTEGER'},store_rejects=true,rejects_table='demo_reject_errors',rejects_scan='demo_reject_scans'";
+    } else throw Error('不支持此 CSV 读取选项。');
+  } else if (opts) throw Error('不支持此 Parquet 读取选项。');
+  const group = path.startsWith('fixtures/') ? (path.startsWith('fixtures/users.') ? 'fiat' : 'employees') : null;
+  const marker = 'museum_file_input';
+  checked(head + marker + tail, true, group, new Set([marker,'filename','code_type']));
+  const files = multi ? "['" + sampleFiles.join("','") + "']" : "'" + path + "'";
+  const input = parquet ? marker : 'read_csv(' + files + args + ')';
+  return {label:(prefix || 'SELECT').toUpperCase(), path, parquet, group,
+    query:(prefix ? prefix + ' ' : '') + head + input + tail};
+}
+
+async function runFile(step, files) {
+  const {path,source,parquet} = step;
+  if (!parquet) {
+    const paths = path === 'fixtures/salary_*.csv' ? sampleFiles : [path];
+    for (const p of paths) {
+      if (files.has(p)) continue;
+      const select = source || csvInputs.get(p);
+      if (!select) throw Error('本段未生成该文件。');
+      connection.query("COPY (" + select + ") TO '" + p + "' (FORMAT CSV, HEADER true)");
+      files.set(p,true);
+    }
+    return;
+  }
+  if (!self.museumParquet) importScripts('./parquet.js');
+  if (source || !files.has(path)) {
+    const {columns,rows} = readTable(source || csvInputs.get('fixtures/users.csv'));
+    files.set(path,self.museumParquet.write(columns.map(name => name.toLowerCase()),rows));
+    if (source) return;
+  }
+  const rows = await self.museumParquet.read(files.get(path));
+  const schema = parquetSchemas.get(path);
+  connection.query('CREATE OR REPLACE TEMP TABLE museum_file_input (' + schema + ')');
+  const fields = schema.split(',').map(f => f.split(' ')[0]);
+  const insert = connection.prepare('INSERT INTO museum_file_input VALUES (' + fields.map(()=>'?').join(',') + ')');
+  try {
+    for (const row of rows) insert.query(...fields.map(key => {
+      const v = row[key];
+      return v instanceof Date ? v.toISOString().slice(0,10) : typeof v === 'bigint' ? String(v) : v;
+    }));
+  } finally { insert.close(); }
+}
+
 // Split only outside literal strings and line comments. Never pass a raw batch
 // to DuckDB. Keep source lines so a failure points back into the editable block.
 function statements(source) {
@@ -269,18 +368,25 @@ self.onmessage = async ({data:{prepare,sql,data}}) => {
       importScripts('./duckdb.js');
       connection = await self.startDuckDB(new URL('duckdb-mvp.wasm', self.location.href).href);
       for (const option of ['autoinstall_known_extensions=false','autoload_known_extensions=false',
-               'enable_external_access=false',"memory_limit='96MB'",'lock_configuration=true'])
+               "allowed_paths=[" + allowedPaths + "]",'enable_external_access=false',"memory_limit='96MB'",'lock_configuration=true'])
         connection.query('SET ' + option);
       self.postMessage({ready:true});
       return;
     }
-    const group = data?.museumDataset;
+    let group = data?.museumDataset;
     const inline = data == null || !!group;
     const parts = inline ? statements(sql) : [{sql,line:1,index:1}];
     const multiple = parts.length > 1;
-    const state = {names:new Set(), transaction:false};
+    const state = {names:new Set(), transaction:false, outputs:new Set()};
+    const hasFiles = inline && parts.some(p => /\b(?:read_csv|read_parquet|copy)\b/i.test(p.sql.replace(/'(?:''|[^'])*'/g,'')));
     const plan = parts.map(part => {
       try {
+        if (hasFiles && (/\b(?:read_csv|read_parquet|copy|glob|demo_reject_errors)\b/i.test(part.sql.replace(/'(?:''|[^'])*'/g,'')))) {
+          const step = planFile(part,state);
+          if (step.group && group && step.group !== group) throw Error('同一代码块只能使用一组样例。');
+          group ||= step.group;
+          return step;
+        }
         return multiple ? scriptStep(part, state, group) : {query:checked(part.sql, inline, group)};
       } catch (e) { throw atStep(e, part, multiple); }
     });
@@ -295,18 +401,28 @@ self.onmessage = async ({data:{prepare,sql,data}}) => {
       finally { insert.close(); }
     }
     const results = [];
-    plan.forEach(({query, command, label}, i) => {
+    const files = new Map();
+    for (const [i,step] of plan.entries()) {
+      const {query, command, label} = step;
       try {
+        if (step.path) await runFile(step, files);
         if (command) connection.query(command);
-        const table = query ? readTable(query) : {};
+        const table = query ? readTable(query) : step.source ? {columns:['内存文件'],rows:[[step.path]]} : {};
         results.push(multiple ? {index:i+1, line:parts[i].line, label, ...table} : table);
       } catch (e) {
         const failure = atStep(e, parts[i], multiple);
         if (results.length) failure.results = results;
         throw failure;
       }
-    });
-    self.postMessage(multiple ? {results} : results[0]);
+    }
+    const reply = multiple ? {results} : results[0];
+    if (files.size) {
+      const formats = [];
+      if (plan.some(s => s.path && !s.parquet)) formats.push('CSV');
+      if (plan.some(s => s.parquet)) formats.push('Parquet · Hyparquet');
+      reply.fileMode = '内存样例 ' + formats.join(' / ');
+    }
+    self.postMessage(reply);
   } catch (error) {
     const detail = String(error.message || error);
     const message = {error: detail.includes('_setThrew')

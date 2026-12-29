@@ -185,7 +185,7 @@
         showSteps(steps, !!result.results);
         status.textContent = 'DuckDB-Wasm · ' +
           (result.results ? steps.length + ' 条语句 · 数据不保存' : result.rows.length + ' 行') +
-          (group ? ' · 示例数据 ' + group : '');
+          (group ? ' · 示例数据 ' + group : '') + (result.fileMode ? ' · ' + result.fileMode : '');
       } catch (error) {
         if (error.results) showSteps(error.results, true);
         status.textContent = controller.signal.aborted ? '已停止运行' :

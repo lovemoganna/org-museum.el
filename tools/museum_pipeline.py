@@ -338,7 +338,7 @@ def parse_lab(value):
     return lab
 
 
-SQL_RUNTIME = ("formatter.js", "formatter.LICENSE", "sql.js", "worker.js", "duckdb.js", "duckdb-mvp.wasm", "duckdb.LICENSE")
+SQL_RUNTIME = ("parquet.js", "hyparquet.LICENSE", "hyparquet-writer.LICENSE", "formatter.js", "formatter.LICENSE", "sql.js", "worker.js", "duckdb.js", "duckdb-mvp.wasm", "duckdb.LICENSE")
 
 
 def audited_duckdb_patterns(relative, text):

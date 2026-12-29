@@ -56,7 +56,7 @@ def audit(site, assets):
     with local_wasm(assets / 'duckdb-mvp.wasm') as origin, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv('MUSEUM_TEST_CHROMIUM') or None)
         page = browser.new_page()
-        files = {origin + name: assets / name for name in ('worker.js', 'duckdb.js')}
+        files = {origin + name: assets / name for name in ('worker.js', 'duckdb.js', 'parquet.js')}
         def intercept(route):
             url = route.request.url
             if url == origin:
@@ -98,7 +98,7 @@ def audit(site, assets):
                 rows[index] = {steps:r.results.map(s=>({label:s.label,count:s.rows?.length,columns:s.columns?.length}))};
               } else rows[index] = (r.error ? {error:r.error.split('\\n')[0],line:r.line} :
                         {count:r.rows.length,columns:r.columns.length});
-              if (r.results || (r.error && /\\bcreate\\b/i.test(sql))) {worker.terminate();worker=null;}
+              if (r.results || /\\b(?:create|read_csv|read_parquet|copy)\\b/i.test(sql)) {worker.terminate();worker=null;}
             } catch(e) {
               if(e.message!=='timeout') throw e;
               rows[index] = {error:'timeout'};
