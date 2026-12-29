@@ -13,7 +13,7 @@ class SlowRuntime(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=sys.argv[1])
 
     def do_GET(self):
-        if urlsplit(self.path).path.endswith('/labs/sql-wasm-inline.js'):
+        if urlsplit(self.path).path.endswith('/labs/duckdb-mvp.wasm'):
             time.sleep(6.5)
         super().do_GET()
 
@@ -34,11 +34,11 @@ def exercise(port):
         start = time.monotonic()
         root.get_by_label('SQL 查询', exact=True).press('Control+Enter')
         feedback = root.locator('.lab-feedback')
-        expect(feedback).to_contain_text('正在加载 SQLite')
+        expect(feedback).to_contain_text('正在加载 DuckDB-Wasm')
         expect(feedback).to_contain_text('核对通过', timeout=20000)
         elapsed = time.monotonic() - start
         assert elapsed >= 6.5
-        print(f'PASS delayed SQLite startup and actual query in {elapsed:.2f}s')
+        print(f'PASS delayed DuckDB-Wasm startup and actual query in {elapsed:.2f}s')
         browser.close()
 
 

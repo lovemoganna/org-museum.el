@@ -1,0 +1,11 @@
+{
+  "name": "duck-ui",
+  "private": true,
+  "scripts": {
+    "build": "esbuild bootstrap.js --bundle --platform=browser --minify --outfile=../../resources/labs/duckdb.js && node -e \"require('fs').copyFileSync('node_modules/@duckdb/duckdb-wasm/dist/duckdb-mvp.wasm','../../resources/labs/duckdb-mvp.wasm')\""
+  },
+  "dependencies": {
+    "@duckdb/duckdb-wasm": "1.32.0",
+    "esbuild": "0.25.12"
+  }
+}

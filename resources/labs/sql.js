@@ -1,12 +1,16 @@
 // A fresh worker owns one query and one disposable database.
-export function execute(sql, data, onReady) {
+export function execute(sql, data, onReady, signal) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./worker.js?startup=1', import.meta.url));
+    if (signal?.aborted) return reject(signal.reason);
+    const worker = new Worker(new URL('./worker.js?duckdb=1', import.meta.url));
     let running = false, done = false;
-    let timer = setTimeout(() => finish({error:'SQLite 加载超过 60 秒，请检查网络后重试。'}), 60000);
+    let timer = setTimeout(() => finish({error:'DuckDB-Wasm 加载超过 60 秒，请检查网络后重试。'}), 60000);
+    function cancel() { finish({error:'已停止运行'}); }
+    signal?.addEventListener('abort', cancel);
     function finish(result) {
       if (done) return;
       done = true;
+      signal?.removeEventListener('abort', cancel);
       clearTimeout(timer);
       worker.terminate();
       if (result.error) {
@@ -27,7 +31,7 @@ export function execute(sql, data, onReady) {
         worker.postMessage({sql, data});
       } catch (error) { finish({error:String(error.message || error)}); }
     };
-    worker.onerror = () => finish({error:running ? 'SQLite 执行失败，请重试。' : 'SQLite 加载失败，请检查网络后重试。'});
+    worker.onerror = () => finish({error:running ? 'DuckDB-Wasm 执行失败，请重试。' : 'DuckDB-Wasm 加载失败，请检查网络后重试。'});
     // Don't send the query until the WASM runtime has finished initializing.
     worker.postMessage({prepare:true});
   });

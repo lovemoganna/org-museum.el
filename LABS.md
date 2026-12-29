@@ -4,7 +4,7 @@
 
 ## 实验协议
 
-V1 继续支持三个 SQL 单元。打开 SQL 后选择「比较两种写法」，左侧 A 可保留自定义查询，右侧 B 初始载入当前规则。两条查询使用同一批虚构数据，在独立 SQLite Worker 中执行。对比列名、行顺序与值，结果只代表当前样本。
+V1 继续支持三个 SQL 单元。打开 SQL 后选择「比较两种写法」，左侧 A 可保留自定义查询，右侧 B 初始载入当前规则。两条查询使用同一批虚构数据，在独立 DuckDB-Wasm Worker 中执行。对比列名、行顺序与值，结果只代表当前样本。
 
 V2 在原有叶子章节下声明 variable、relation、process 或 decision。每个实验使用本节 CUSTOM_ID。标题属性抽屉紧跟标题，声明后以独立静态段落结束本节。决策题避免提前给出结论，禁用脚本时可展开参考判断。发布器重新验算可计算结果，决策参考答案的业务依据仍需作者审核。详见 [技能及字段](skills/interactive-knowledge-engineering/SKILL.md)。
 
@@ -47,6 +47,10 @@ python -m http.server 19835 --bind 127.0.0.1 --directory ../lab-preview-v2
 
 - 每个叶子标题一条单行 MUSEUM_LAB JSON 声明。详见 [作者技能与协议](skills/interactive-knowledge-engineering/SKILL.md)。Python 发布器校验白名单、属性抽屉、类型、规模、预期行值和声明位置。保留原始隐私、链接、无 Babel 和产物校验。仅在指定标题的静态推演后插入转义数据及固定资源路径。普通页面不引用实验模块。不要手改生成 HTML。
 - resources/labs/runtime.js 纯计算并生成受信查询。ui.js 只创建 DOM、处理输入和反馈。按当前规则对比列名、行序和单元格。读者手改 SQL 后保留查询，可载入当前规则或重置。JS 失效时仍显示原文、静态推演和提示。
-- 审查 DuckDB Editor Pro 的 [服务实现](https://github.com/lovemoganna/DuckDB_Editor_Pro/blob/HEAD/services/duckdbService.ts) 后保留原站编辑器入口。该服务依赖工作区、文件导入和 DuckDB 内核。正文只需内存表，选用 [sql.js](https://sql.js.org/) 1.17.0 内嵌 WebAssembly。浏览器执行 SQLite，DuckDB 只参与离线验算。不可把 SQLite 结果当作 DuckDB 方言兼容证明。
-- 每次运行临时创建 Worker，在本地加载 sql-wasm-inline.js，绑定虚构行，开启 query_only，只接受受限词表内一条 SELECT，最多 3000 字符、16 列、150 行、5 秒。无远程表、文件、扩展或凭据接口。非有限数报错。运行时要求现代浏览器、Worker 和 WebAssembly。限制不等于通用不可信 SQL 沙箱，未做内存耗尽或浏览器漏洞审计。仅限本实验使用。
-- 第三方资源来自 npm 包 sql.js@1.17.0 的 dist/sql-wasm-inline.js 和 LICENSE，保留为 sql.js.LICENSE。JS 的 SHA256 为 b2e4d04078fbf750e1d8d4b5b1a6e8e704aa770b88ff2a9a424838ba4ae95259。主线程不预载数据库。
+- Org 的 SQL 和 DuckDB 源码块在「复制」右侧提供「运行」。点击后在代码下方显示结果，可停止或关闭。不会自动执行，不会写回源文件，也不连接 DuckDB Editor Pro 的工作区。每次运行只保留当前查询的临时数据，不能引用前一块创建的表。
+- 代码块接受受限词表中的单条 SELECT、WITH 或 VALUES，实验编辑器接受单条 SELECT 和绑定的虚构表。禁用外部访问、扩展自动加载和安装，锁定配置。最多 3000 字符、16 列、150 行。加载限时 60 秒，执行限时 5 秒。内存限制 96 MB 仅针对 DuckDB 管理的缓冲区。未做通用恶意 SQL 或浏览器漏洞审计。
+- 使用同源、按点击加载的 DuckDB-Wasm 1.32.0，首次获取 MVP 模块约 39.4 MB（未压缩）。依赖许可见 resources/labs/duckdb.LICENSE。SQLite 仅用于 Python 离线对照测试。运行 node test/labs_worker.cjs 测试随站发布的 WebAssembly。
+
+### 更新浏览器 SQL 引擎
+
+在 tools/duck-ui 下运行 `npm ci --ignore-scripts` 和 `npm run build`。更新依赖时同时核对 DuckDB、Apache Arrow 的许可证与 NOTICE。日常发布直接使用仓库中的 JS 和 Wasm，读者不需要安装 npm 或连接第三方 CDN。

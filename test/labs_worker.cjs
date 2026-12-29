@@ -1,18 +1,27 @@
-// Exercise the shipped worker entry with local SQLite, without a network adapter.
+// Exercise the shipped browser bundle against the exact local Wasm, without network.
+const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '../resources/labs');
+const nodeProcess = process;
 let answer;
-global.self = {postMessage: value => { answer = value; }};
+global.self = global;
+global.location = {href:'http://localhost/worker.js'};
+global.postMessage = value => {answer=value;};
 global.importScripts = filename => {
-  assert.equal(filename, './sql-wasm-inline.js');
-  global.initSqlJs = require(path.join(root, filename));
+  assert.equal(filename, './duckdb.js');
+  require(path.join(root, filename));
+};
+global.fetch = async url => {
+  assert.equal(url.url || String(url), 'http://localhost/duckdb-mvp.wasm');
+  return new Response(fs.readFileSync(path.join(root,'duckdb-mvp.wasm')),
+                      {headers:{'Content-Type':'application/wasm'}});
 };
 require(path.join(root, 'worker.js'));
 const data = {orders:[['A',1,100],['B',null,30]],tags:[['X',1],['Z',null]]};
-async function run(sql) {
+async function run(sql,fixture={}) {
   answer = undefined;
-  await self.onmessage({data:{sql,data}});
+  await self.onmessage({data:{sql,data:fixture}});
   return answer;
 }
 
@@ -72,10 +81,16 @@ async function testDeadlines() {
   }
 }
 (async () => {
-  await self.onmessage({data:{prepare:true}});
+  global.process = undefined; // choose the browser environment in Emscripten
+  try { await self.onmessage({data:{prepare:true}}); }
+  finally { global.process = nodeProcess; }
   assert.deepEqual(answer, {ready:true});
+  assert.deepEqual((await run('SELECT sign(-5),sign(0),sign(5);',null)).rows,[[-1,0,1]]);
+  for (const q of ["SELECT * FROM 'https://example.invalid/test.csv'", "SELECT * FROM read_csv('a')",
+    "SELECT 1; DELETE FROM orders", "INSTALL httpfs", "SELECT * FROM 'local.csv'"])
+    assert.ok((await run(q,null)).error,q);
   const join = ' FROM orders AS o LEFT JOIN tags AS t ON o.k = t.k ORDER BY o.id';
-  assert.deepEqual((await run('SELECT o.id, t.id' + join)).rows,[['A','X'],['B',null]]);
+  assert.deepEqual((await run('SELECT o.id, t.id' + join,data)).rows,[['A','X'],['B',null]]);
   assert.deepEqual(await run('SELECT id FROM orders WHERE 0;'), {columns:['id'],rows:[]});
   for (const sql of ['SELECT 1;SELECT 2','SELECT 1 -- comment','PRAGMA database_list',
     'SELECT load_extension(1)', 'SELECT * FROM accounts', 'SELECT 1 /* test */',
@@ -83,7 +98,7 @@ async function testDeadlines() {
     'SELECT 1 FROM '+Array(8).fill('orders').join(',')]) {
     assert.ok((await run(sql)).error, sql);
   }
-  console.log('worker: 2 valid and 9 negative checks passed');
+  console.log('worker: 3 valid and 14 negative checks passed');
   assert.equal((await run("\nSELECT 'hello',\n  unsupported FROM orders")).line, 3);
   assert.equal((await run('SELECT id\r\nFROM orders\r\n-- comment')).line, 3);
   assert.equal((await run('SELECT id FROM accounts')).line, undefined);

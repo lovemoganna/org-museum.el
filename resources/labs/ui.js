@@ -260,14 +260,14 @@ export function mount(root) {
     alternate.replaceChildren();
     primary.markError(null);
     comparison.markError(null);
-    feedback.textContent = '正在加载 SQLite，加载时间不计入查询限时…';
+    feedback.textContent = '正在加载 DuckDB-Wasm，加载时间不计入查询限时…';
     let ready = 0, finished = false;
     try {
       const queries = second.isConnected ? [editor.value, second.value] : [editor.value];
       const [first, other] = await Promise.all(queries.map((sql,i) =>
         execute(sql, structuredClone(data), () => {
           if (active !== revision || finished) return;
-          feedback.textContent = ++ready === queries.length ? 'SQLite 正在执行…' : '正在等待另一侧的 SQLite 就绪…';
+          feedback.textContent = ++ready === queries.length ? 'DuckDB-Wasm 正在执行…' : '正在等待另一侧的 DuckDB-Wasm 就绪…';
         }).catch(error => {
           const side = queries.length > 1 ? (i ? 'B · ' : 'A · ') : '';
           const line = error.line ? '第 ' + error.line + ' 行 · ' : '';
@@ -281,10 +281,10 @@ export function mount(root) {
       feedback.textContent = same && names ? '核对通过，列名、行序与值均符合预期。'
         : same ? '行值相同，列名与预期不同。'
         : '结果与预期不同。请对照上表检查列顺序、行序和计算规则。';
-      const firstTable = table((other ? 'A · ' : '') + 'SQLite 实际结果 · ' + rows.length + ' 行', columns, rows);
+      const firstTable = table((other ? 'A · ' : '') + 'DuckDB-Wasm 实际结果 · ' + rows.length + ' 行', columns, rows);
       const count = markDifferences(firstTable, first, other || model);
       if (other) {
-        const secondTable = table('B · SQLite 实际结果 · ' + other.rows.length + ' 行', other.columns, other.rows);
+        const secondTable = table('B · DuckDB-Wasm 实际结果 · ' + other.rows.length + ' 行', other.columns, other.rows);
         markDifferences(secondTable, other, first);
         feedback.textContent = 'A · ' + feedback.textContent +
           (!count ? ' A 与 B 的列名、行序和值相同。' : ' A 与 B 的结果不同，按行列位置共 ' + count + ' 处差异（含表头）。');
@@ -312,7 +312,7 @@ export function mount(root) {
       }
     });
   }
-  const panel = node('details', 'sql', node('summary', '', '编辑 SQL，用 SQLite 验证'),
+  const panel = node('details', 'sql', node('summary', '', '编辑 SQL，用 DuckDB-Wasm 验证'),
     div('hint', '本机隔离执行 · 仅限示例词表内的单条 SELECT · 虚构数据'), div('schema', schema),
     editors, div('actions', run, restore, compare, div('hint', 'Ctrl / ⌘ + Enter 执行')), feedback, resultsPair);
   panel.addEventListener('toggle', async () => {
