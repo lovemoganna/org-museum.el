@@ -41,6 +41,23 @@ class SqlSamples(unittest.TestCase):
             self.assertEqual(page.read_text().count('data-museum-dataset='), 2)
             self.assertEqual(page.read_text().count('data-museum-dataset="accounts"'), 1)
 
+    def test_archived_sql_context(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            archive = site / "pages/sql"
+            archive.mkdir(parents=True)
+            def block(q, options=""):
+                return f'<pre class="src src-sql"{options}><code class="language-sql">{q}</code></pre>'
+            content = block('CAST(u.uid AS VARCHAR) = CAST(f.uid AS VARCHAR)') + block("SELECT 'ATTACH'") + block("SET threads=1", ' data-museum-run="no"')
+            (archive / "old.html").write_text(content)
+            (site / "pages/new.html").write_text(content)
+            for _ in range(2):
+                m.format_article_sql(site, ENGINE)
+            for page, count in [(archive / "old.html", 2), (site / "pages/new.html", 1)]:
+                text = page.read_text("utf8")
+                self.assertEqual(text.count('data-museum-run="no"'), count)
+                self.assertEqual(text.count('data-museum-context='), count)
+
     def test_samples_follow_lessons(self):
         data = json.loads(m.sample_database(ENGINE))
         self.assertEqual(set(data), set(m.DATASETS))

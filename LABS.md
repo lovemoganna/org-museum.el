@@ -54,6 +54,8 @@ python -m http.server 19835 --bind 127.0.0.1 --directory ../lab-preview-v2
 - 递归练习限 `WITH RECURSIVE t(n)`，起点用 SELECT 或 VALUES 给出非负整数，每轮加 1，以 `n < 整数` 终止，最多 150 行。动态 PIVOT 仅接受 `s(item,q,amt)` 的短字面量样例，最多 15 条输入，按 item 分组，对 q 转列并汇总 amt。其他 PIVOT 仍需显式 IN 列表。
 - 账户、交易和员工练习的指定临时表或视图在创建后直接预览。可用 DESCRIBE SELECT 检查列类型，用 EXPLAIN SELECT 查看执行计划。索引与注释练习只能操作本段创建的表，目录查询仅展示临时库匹配项。使用 isinf、isnan 或 isfinite 的示例可显示 Infinity 和 NaN。
 - 先用 COPY 创建指定内存 CSV，再运行 `SELECT * FROM glob('chunk_*.csv')`。模式区分大小写，只返回本段生成的匹配文件，不能浏览本机目录。
+- 依赖本地挂载、安装或线程设置的 Org 示例可用 `:run no` 保留复制、收起和运行条件说明。旧版 pages/sql 归档在发布时识别已知语法片段、外部连接、模板和跨块操作，不改写原始归档。仅展示的块不进入可运行目录。
+- 数据库目录课的 analytics 建表和 mood 枚举示例在一次性内存库执行并预览结构。四表校验和 UID 类型检查使用 `:dataset fiat` 对应的虚构数据，不解析或访问工作簿。仅开放示例中的两种受限目录查询。
 - 正文代码块支持最多 12 条受限语句，可在一次运行中查询和修改本段创建的临时表。实验编辑器接受单条 SELECT 和绑定的虚构表。禁用外部访问、扩展自动加载和安装，锁定配置。整段最多 12000 字符，每条最多 3000 字符，每个查询结果限 16 列、150 行。正文模块首次加载限时 12 秒，失败后换地址重试一次，限时 30 秒。引擎每次初始化限时 60 秒，失败重试一次。用户取消或 SQL 已发出时不重试，执行限时 5 秒。内存限制 96 MB 仅针对 DuckDB 管理的缓冲区。未做通用恶意 SQL 或浏览器漏洞审计。
 - 使用同源、按点击加载的 DuckDB-Wasm 1.32.0，首次获取 MVP 模块约 39.4 MB（未压缩）。依赖许可见 resources/labs/duckdb.LICENSE。SQLite 仅用于 Python 离线对照测试。运行 node test/labs_worker.cjs 测试随站发布的 WebAssembly。
 

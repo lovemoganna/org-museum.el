@@ -74,6 +74,16 @@
 | "F05" | "784231905" | 120 | "FAILED" |
 | "F03" | "784231906" | 90 | "SUCCESS" |
 
+#+name: crypto_transactions
+| crypto_order_id | uid | asset | amount |
+|-----------------+-----+-------+--------|
+| "C01" | "784231905" | "BTC" | 0.01 |
+
+#+name: exchange_rates
+| asset | currency | rate |
+|-------+----------+------|
+| "BTC" | "USD" | 50000 |
+
 #+name: students
 | id | name | class_id | score |
 |----+------+----------+-------|

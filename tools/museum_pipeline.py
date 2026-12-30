@@ -357,7 +357,7 @@ def audited_duckdb_patterns(relative, text):
 DATASETS = {
     "employees": ("demo_employees", "demo_salary_history", "demo_events", "demo_dirty", "demo_nested"),
     "accounts": ("account", "transactions"),
-    "fiat": ("users", "fiat_transactions"),
+    "fiat": ("users", "fiat_transactions", "crypto_transactions", "exchange_rates"),
     "students": ("students", "classes"),
     "customers": ("customers",),
     "orders": ("order_stage_history",),
@@ -371,6 +371,8 @@ SAMPLE_SCHEMA = {
     "demo_dirty": "id INTEGER,raw_name VARCHAR,dept VARCHAR,raw_salary VARCHAR,raw_checkin VARCHAR,email VARCHAR,employee_code VARCHAR",
     "account": "account_id VARCHAR,currency VARCHAR,balance INTEGER",
     "transactions": "transaction_id VARCHAR,account_id VARCHAR,transaction_time DATE,amount DOUBLE",
+    "crypto_transactions": "crypto_order_id VARCHAR,uid VARCHAR,asset VARCHAR,amount DOUBLE",
+    "exchange_rates": "asset VARCHAR,currency VARCHAR,rate DOUBLE",
     "users": "uid BIGINT,user_name VARCHAR",
     "fiat_transactions": "fiat_order_id VARCHAR,uid VARCHAR,amount DOUBLE,status VARCHAR",
     "students": "id INTEGER,name VARCHAR,class_id INTEGER,score INTEGER",
@@ -877,6 +879,31 @@ SQL_BLOCK = re.compile(
     r'(<code class="language-(?:sql|duckdb)">)([^<]*)(</code></pre>)', re.I)
 
 
+def sql_context(source, archived):
+    """Explain explicit opt-outs and known non-standalone archived SQL forms."""
+    sql = re.sub(r"--[^\n]*", "", source).strip().lower()
+    if re.match(r"attach\b", sql):
+        return "本地 DuckDB · 需挂载数据库"
+    if re.match(r"install\s+excel\b", sql):
+        return "本地安装示例 · 网页按需加载 Excel"
+    if re.match(r"set\s+threads\b", sql):
+        return "本地 DuckDB · 需修改线程配置"
+    if archived:
+        if re.match(r"set\s+http_proxy\b", sql):
+            return "外部数据源 · 需代理和联网权限"
+        if re.match(r"drop\s+table\s+if\s+exists\s+order_items\b", sql):
+            return "本地练习 1/2 · 在空白测试库重建表"
+        if re.match(r"insert\s+into\s+customers\b", sql):
+            return "本地练习 2/2 · 在上一步的库中插入数据"
+        if re.match(r"cast\s*\(", sql):
+            return "条件片段 · 放入 JOIN 的 ON 子句"
+        if re.match(r"values\b", sql) and re.search(r"\bas\s+trades\s*\([^)]*\)\s*select\s+\*\s*;?$", sql):
+            return "语法拆解 · 完整查询见上文"
+        if re.search(r"\bdescribe\s*<\s*table\s*>", sql):
+            return "分析模板 · 先替换表名和字段"
+    return ""
+
+
 def format_article_sql(site: Path, engine: Path):
     """Format in one offline pass. No reader-side JS or database is required."""
     pages, queries = [], {}
@@ -902,6 +929,16 @@ def format_article_sql(site: Path, engine: Path):
         source = html.unescape(match[3])
         output = formatted[source]
         opening = match[1]
+        archived = path.parent == site / "pages" / "sql"
+        disabled = 'data-museum-run="no"' in opening
+        reason = sql_context(source, archived) if disabled or archived else ""
+        if reason and 'data-museum-context=' not in opening:
+            if not disabled:
+                opening = opening[:-1] + ' data-museum-run="no">'
+            opening = opening[:-1] + f' data-museum-context="{html.escape(reason)}">'
+        if archived and not disabled and not reason and 'data-museum-dataset=' not in opening and re.search(
+                r"\bfrom\s+information_schema\.(tables|columns)\b", source, re.I) and "'fiat_transactions'" in source:
+            opening = opening[:-1] + ' data-museum-dataset="fiat">'
         if 'data-museum-run="no"' not in opening and 'data-museum-dataset=' not in opening:
             group = sql_dataset(source)
             if group:

@@ -95,7 +95,7 @@ SESSION_NO SIMILARITY SIMPLE_RATE SOURCE_NODE SQUARED_DEVIATION STARTS_WITH STAT
 STUDENTS TARGET TARGET_NODE TRADE_COUNT TRADE_NODE TRANSACTIONS TRANSACTION_ID UID
 UNDEFINED_RATE UNIX_MILLISECONDS UNIX_SECONDS UNPARENTHESIZED UPPERCASE USERS USER_COUNT USER_NODE
 UTC_AGAIN UTC_AT UTC_CLOCK VALID_FROM VALID_TO VARIANCE VAR_POP WEIGHTED_RATE
-WHOLE_UNITS
+WHOLE_UNITS CRYPTO_TRANSACTIONS CRYPTO_ORDER_ID EXCHANGE_RATES RATE
 `.trim().split(/\s+/));
 
 let loadedGroup;
@@ -350,6 +350,27 @@ function literalPivot(sql) {
       (i ? '(' : '') + row + (i + 1 < rows.length ? ')' : '')));
 }
 
+// Catalog lessons are confined to the disposable database. No ATTACH, USE or SET.
+function catalogLesson(parts, group) {
+  if (parts.some(part => part.sql.length > 3000)) return;
+  if (parts.length === 1 && group === 'fiat') {
+    const sql = parts[0].sql;
+    if (/^select\s+table_schema\s*,\s*table_name\s+from\s+information_schema\.tables\s+where\s+table_name\s+in\s*\(\s*'users'\s*,\s*'fiat_transactions'\s*,\s*'crypto_transactions'\s*,\s*'exchange_rates'\s*\)\s+order\s+by\s+table_name$/i.test(sql) ||
+        /^select\s+table_name\s*,\s*column_name\s*,\s*data_type\s+from\s+information_schema\.columns\s+where\s+table_schema\s*=\s*'main'\s+and\s+table_name\s+in\s*\(\s*'users'\s*,\s*'fiat_transactions'\s*\)\s+and\s+column_name\s*=\s*'uid'$/i.test(sql))
+      return [{query:sql}];
+  }
+  if (group || parts.length !== 2) return;
+  const [{sql:first}, {sql:second}] = parts;
+  if (/^create\s+schema\s+analytics$/i.test(first) &&
+      /^create\s+table\s+analytics\.t\s*\(\s*i\s+integer\s*\)$/i.test(second))
+    return [{label:'CREATE SCHEMA',command:first}, {label:'CREATE TABLE · 结构预览',command:second,
+      query:"SELECT table_schema,table_name,column_name,data_type FROM information_schema.columns WHERE table_schema='analytics' AND table_name='t'"}];
+  if (/^create\s+type\s+mood\s+as\s+enum\s*\(\s*'[a-z_]{1,24}'(?:\s*,\s*'[a-z_]{1,24}'){1,7}\s*\)$/i.test(first) &&
+      /^create\s+table\s+people\s*\(\s*id\s+integer\s*,\s*state\s+mood\s*\)$/i.test(second))
+    return [{label:'CREATE TYPE',command:first}, {label:'CREATE TABLE · 结构预览',command:second,
+      query:'DESCRIBE SELECT * FROM people'}];
+}
+
 function scriptStep(part, state, group) {
   const {sql} = part;
   const core = sql.replace(/'(?:''|[^'\r\n]){0,128}'/g, "'?'").toLowerCase();
@@ -553,7 +574,7 @@ self.onmessage = async ({data:{prepare,sql,data,parquet,excel,json,icu,eh}}) => 
     const multiple = parts.length > 1;
     const state = {names:new Set(), macros:new Set(), sequences:new Set(), prepared:new Set(), transaction:false, outputs:new Set()};
     const hasFiles = inline && parts.some(p => /\b(?:read_csv|read_parquet|read_xlsx|read_json|copy|load)\b/i.test(p.sql.replace(/'(?:''|[^'])*'/g,'')));
-    const plan = parts.map(part => {
+    const plan = (inline && catalogLesson(parts, group)) || parts.map(part => {
       try {
         if (hasFiles && (/\b(?:read_csv|read_parquet|read_xlsx|read_json|copy|load|glob|demo_reject_errors)\b/i.test(part.sql.replace(/'(?:''|[^'])*'/g,'')))) {
           const step = planFile(part,state);

@@ -8,7 +8,7 @@
   // Shared controls for article and dynamically inserted related-reading code.
   // Resolve from the theme script, including on nested and archived articles.
   var sqlModule = document.currentScript && document.currentScript.src
-    ? new URL('labs/sql.js?v=5', document.currentScript.src).href : null;
+    ? new URL('labs/sql.js?v=6', document.currentScript.src).href : null;
   var readySql, importSequence = 0;
   async function loadSql(signal, status) {
     if (readySql) return readySql;
@@ -261,6 +261,10 @@
     var label = document.createElement('span');
     label.className = 'code-lang-label';
     label.textContent = (language || 'code').toUpperCase();
+    if (pre.dataset.museumRun === 'no' && pre.dataset.museumContext) {
+      label.textContent += ' · ' + pre.dataset.museumContext;
+      label.title = label.textContent;
+    }
     var toggle = document.createElement('button');
     toggle.type = 'button'; toggle.className = 'code-copy-btn code-toggle-btn';
     toggle.textContent = '展开';

@@ -27,7 +27,8 @@ global.XMLHttpRequest = class {
 };
 global.fetch = async url => {
   if (String(url) === 'http://localhost/datasets.json') return new Response(JSON.stringify({
-    fiat:{users:['uid BIGINT,user_name VARCHAR',[[1,'Alice'],[2,'Bob']]]}
+    fiat:{users:['uid BIGINT,user_name VARCHAR',[[1,'Alice'],[2,'Bob']]],
+      fiat_transactions:['uid VARCHAR',[['1']]],crypto_transactions:['uid VARCHAR',[['1']]],exchange_rates:['rate DOUBLE',[[1]]]}
   }));
   const wasm = url.url || String(url);
   assert.match(wasm,/^http:\/\/localhost\/duckdb-(mvp|eh)\.wasm$/);
@@ -211,6 +212,20 @@ async function testDeadlines() {
   assert.equal((await run('SELECT id\r\nFROM orders\r\n-- comment')).line, 3);
   assert.equal((await run('SELECT id FROM accounts')).line, undefined);
 
+  assert.match((await inline('CREATE SCHEMA' + ' '.repeat(3001) + 'analytics; CREATE TABLE analytics.t(i INTEGER)')).error,/过长/);
+  const schema = await inline('CREATE SCHEMA analytics; CREATE TABLE analytics.t(i INTEGER)');
+  assert.deepEqual(schema.results[1].rows,[['analytics','t','i','INTEGER']]);
+  const mood = await inline("CREATE TYPE mood AS ENUM('yes','no'); CREATE TABLE people(id INTEGER,state mood)");
+  assert.equal(mood.results[1].rows[1][1],"ENUM('yes', 'no')");
+  for (const invalid of ['CREATE SCHEMA analytics; CREATE TABLE analytics.t AS SELECT 1',
+    "CREATE TYPE mood AS ENUM('x','y'); ATTACH ':memory:' AS aux",
+    "SELECT * FROM information_schema.columns", "SELECT * FROM information_schema.tables"])
+    assert.ok((await inline(invalid)).error,invalid);
+  const tables = await run("SELECT table_schema,table_name FROM information_schema.tables WHERE table_name IN ('users','fiat_transactions','crypto_transactions','exchange_rates') ORDER BY table_name",{museumDataset:'fiat'});
+  assert.deepEqual(tables.rows.map(r=>r[1]),['crypto_transactions','exchange_rates','fiat_transactions','users']);
+  const columns = await run("SELECT table_name,column_name,data_type FROM information_schema.columns WHERE table_schema='main' AND table_name IN ('users','fiat_transactions') AND column_name='uid'",{museumDataset:'fiat'});
+  assert.deepEqual(columns.rows.sort(),[['fiat_transactions','uid','VARCHAR'],['users','uid','BIGINT']]);
+  assert.ok((await run('SELECT * FROM information_schema.tables',{museumDataset:'fiat'})).error);
   const csv = await inline("SELECT * FROM read_csv('fixtures/users.csv')");
   assert.deepEqual(csv.rows,[[1,'Alice'],[2,'Bob']]);
   assert.equal(extensions.length,4);
