@@ -8,7 +8,7 @@
   // Shared controls for article and dynamically inserted related-reading code.
   // Resolve from the theme script, including on nested and archived articles.
   var sqlModule = document.currentScript && document.currentScript.src
-    ? new URL('labs/sql.js?v=4', document.currentScript.src).href : null;
+    ? new URL('labs/sql.js?v=5', document.currentScript.src).href : null;
   var readySql, importSequence = 0;
   async function loadSql(signal, status) {
     if (readySql) return readySql;

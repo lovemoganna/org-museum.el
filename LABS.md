@@ -51,6 +51,9 @@ python -m http.server 19835 --bind 127.0.0.1 --directory ../lab-preview-v2
 - 在同一代码块中定义和调用宏、序列与预编译查询。练习可用 `CREATE MACRO demo_tax(x) AS x * 1.1` 或 `CREATE SEQUENCE demo_seq START 1` 配合 `nextval('demo_seq')`。标量宏仅接受单参数和一个数字的四则运算，表宏限单参数筛选 VALUES 样例。预编译名限 q 或 stmt，SELECT 末尾按 id 或 salary 比较一个 $1 参数，使用 `EXECUTE q(2)` 传整数，可用 `DEALLOCATE q` 释放。
 - 主键冲突教学块可声明 `:expect-error duplicate-key`（见 README）。只匹配最后一条 INSERT 的主键重复错误，其他错误仍报告失败。优先遵守 `:run no`。
 - 不依赖扩展的宏和主键练习按需加载同版本的 duckdb-eh.wasm，需要浏览器支持 WebAssembly 异常处理。普通查询和签名扩展沿用 duckdb-mvp.wasm。每次运行只下载或复用一种模块。
+- 递归练习限 `WITH RECURSIVE t(n)`，起点用 SELECT 或 VALUES 给出非负整数，每轮加 1，以 `n < 整数` 终止，最多 150 行。动态 PIVOT 仅接受 `s(item,q,amt)` 的短字面量样例，最多 15 条输入，按 item 分组，对 q 转列并汇总 amt。其他 PIVOT 仍需显式 IN 列表。
+- 账户、交易和员工练习的指定临时表或视图在创建后直接预览。可用 DESCRIBE SELECT 检查列类型，用 EXPLAIN SELECT 查看执行计划。索引与注释练习只能操作本段创建的表，目录查询仅展示临时库匹配项。使用 isinf、isnan 或 isfinite 的示例可显示 Infinity 和 NaN。
+- 先用 COPY 创建指定内存 CSV，再运行 `SELECT * FROM glob('chunk_*.csv')`。模式区分大小写，只返回本段生成的匹配文件，不能浏览本机目录。
 - 正文代码块支持最多 12 条受限语句，可在一次运行中查询和修改本段创建的临时表。实验编辑器接受单条 SELECT 和绑定的虚构表。禁用外部访问、扩展自动加载和安装，锁定配置。整段最多 12000 字符，每条最多 3000 字符，每个查询结果限 16 列、150 行。正文模块首次加载限时 12 秒，失败后换地址重试一次，限时 30 秒。引擎每次初始化限时 60 秒，失败重试一次。用户取消或 SQL 已发出时不重试，执行限时 5 秒。内存限制 96 MB 仅针对 DuckDB 管理的缓冲区。未做通用恶意 SQL 或浏览器漏洞审计。
 - 使用同源、按点击加载的 DuckDB-Wasm 1.32.0，首次获取 MVP 模块约 39.4 MB（未压缩）。依赖许可见 resources/labs/duckdb.LICENSE。SQLite 仅用于 Python 离线对照测试。运行 node test/labs_worker.cjs 测试随站发布的 WebAssembly。
 

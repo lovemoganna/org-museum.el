@@ -148,6 +148,32 @@ async function testDeadlines() {
     "SELECT * INTO x FROM (VALUES(1))", "WITH RECURSIVE t AS (SELECT 1) SELECT * FROM t"])
     assert.ok((await inline(q)).error, q);
   console.log('inline: 4 query results and 9 boundary cases passed');
+  const series = 'WITH RECURSIVE t(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM t WHERE n < 3) SELECT * FROM t';
+  const pivot = "WITH s(item,q,amt) AS (VALUES ('A','Q1',10),('A','Q2',20)) SELECT * FROM (PIVOT s ON q USING SUM(amt) GROUP BY item)";
+  const copyChunk = "COPY (SELECT 1 AS id) TO 'chunk_a.csv' (HEADER); ";
+  const setup = "CREATE OR REPLACE TEMP TABLE account AS SELECT * FROM (VALUES ('A',10)) t(account_id,balance)";
+  assert.deepEqual((await inline(series)).rows, [[1],[2],[3]]);
+  assert.equal((await inline(series.replace('VALUES(1)','SELECT 1').replace('< 3','< 150'))).rows.length,150);
+  assert.deepEqual((await inline(pivot)).rows,[['A',10,20]]);
+  assert.deepEqual((await inline(pivot.replace('Q2','Q1'))).rows,[['A',30]]);
+  assert.deepEqual((await inline("SELECT 'NaN'::DOUBLE,isinf('Infinity'::DOUBLE)")).rows,[['NaN',true]]);
+  assert.equal((await inline('DESCRIBE SELECT 42 AS x')).rows[0][1],'INTEGER');
+  assert.equal((await inline('EXPLAIN SELECT 1')).rows[0][0],'physical_plan');
+  for (const q of [series.replace('< 3','< 151'),series.replace('+1','+0'),series.replace('< 3','> 0'),
+    pivot.replace('20','1+1'),pivot.replace("('A','Q2',20)",Array(15).fill("('A','Q2',20)").join(',')),
+    copyChunk+"SELECT * FROM glob('CHUNK_*.CSV')",copyChunk+"SELECT * FROM glob('../*.csv')",
+    "SELECT * FROM glob('chunk_*.csv')","SELECT 1/0,'isinf('",setup+' CROSS JOIN range(151)',
+    "EXPLAIN SELECT * FROM read_csv('other.csv')","DESCRIBE SELECT * FROM information_schema.tables",
+    "SELECT 1; CREATE INDEX demo_i ON orders(id)","SELECT 1; COMMENT ON TABLE orders IS 'demo'"])
+    assert.ok((await inline(q)).error,q);
+  assert.deepEqual((await inline(setup)).rows,[['A',10]]);
+  assert.deepEqual((await inline(copyChunk+"SELECT * FROM glob('chunk_*.csv')")).results[1].rows,[['chunk_a.csv']]);
+  const catalog = await inline("CREATE TABLE demo_meta(id INTEGER); CREATE INDEX demo_i ON demo_meta(id); " +
+    "COMMENT ON TABLE demo_meta IS 'lesson'; SELECT index_name FROM duckdb_indexes() WHERE index_name='demo_i'; " +
+    "SELECT comment FROM duckdb_tables() WHERE table_name='demo_meta'; " +
+    "SELECT table_name FROM information_schema.tables WHERE table_name='demo_meta'");
+  assert.deepEqual(catalog.results.slice(-3).map(r=>r.rows),[[['demo_i']],[['lesson']],[['demo_meta']]]);
+  console.log('bounded recursion, pivot, previews, inspection, metadata, special numbers and virtual glob passed');
   const batch = await inline("SELECT 'a;b', 'it''s;ok'; -- ; ignored\n SELECT 2; ;");
   assert.deepEqual(batch.results.map(step => step.rows), [[['a;b',"it's;ok"]],[[2]]]);
   const tx = await inline("CREATE TEMP TABLE demo_tx (id INTEGER); BEGIN; INSERT INTO demo_tx VALUES (1); ROLLBACK; SELECT count(*) FROM demo_tx;");

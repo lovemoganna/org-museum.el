@@ -33,7 +33,7 @@ export async function execute(sql, data, onReady, signal, progress) {
 function attempt(sql, data, onReady, signal, prepare) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
-    const worker = new Worker(new URL('./worker.js?duckdb=4', import.meta.url));
+    const worker = new Worker(new URL('./worker.js?duckdb=5', import.meta.url));
     let running = false, done = false;
     let timer = setTimeout(() => finish({error:'DuckDB-Wasm 加载超过 60 秒，请检查网络后重试。'}), 60000);
     function cancel() { finish({error:'已停止运行'}); }

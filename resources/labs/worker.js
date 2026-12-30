@@ -138,12 +138,20 @@ const csvOutputs = ['output/employees.csv','chunk_demo.csv','chunk_a.csv'];
 const parquetPaths = ['fixtures/users.parquet','output/salary_history.parquet','chunk_demo.parquet'];
 const excelPaths = ['fixtures/employees.xlsx','output/employees.xlsx','chunk_demo.xlsx'];
 const jsonPaths = ['fixtures/employees.json','chunk_demo.json'];
-const allowedPaths = [...jsonPaths, ...csvInputs.keys(), ...csvOutputs, ...parquetPaths, ...excelPaths,
+const allowedPaths = ['chunk_*.csv', ...jsonPaths, ...csvInputs.keys(), ...csvOutputs, ...parquetPaths, ...excelPaths,
   'fixtures/salary_history.xlsx'].map(p => "'" + p + "'").join(',');
 const sampleFiles = ['fixtures/salary_08.csv','fixtures/salary_09.csv','fixtures/salary_10.csv'];
 
 function planFile(part, state) {
   const sql = part.sql;
+  const glob = /^select\s+\*\s+from\s+glob\s*\(\s*'([^']+)'\s*\)$/i.exec(sql);
+  if (glob && glob[1] === 'chunk_*.csv') {
+    const outputs = [...state.outputs].filter(p => csvOutputs.includes(p) && p.startsWith('chunk_'));
+    if (!outputs.length) throw Error('请先在本段生成 chunk_ 开头的 CSV 文件。');
+    // Fixed virtual pattern, further restricted to files written by this block.
+    return {label:'GLOB', query:"SELECT file FROM glob('chunk_*.csv') WHERE file IN (" +
+      outputs.map(p => "'" + p + "'").join(',') + ") ORDER BY file"};
+  }
   const load = /^load\s+(excel|parquet|json|icu)$/i.exec(sql);
   if (load) {
     // Report the engine's actual state, never execute LOAD from article text.
@@ -326,9 +334,43 @@ function definition(sql, state, group) {
 
 // Only objects declared earlier in this same block can be modified. No schema
 // paths, quoted identifiers, persistent objects, settings or external adapters.
+// Only admit an increasing integer series, with a statically bounded result.
+function series(sql) {
+  const match = /^with\s+recursive\s+t\s*\(\s*n\s*\)\s+as\s*\(\s*(?:select\s+(\d{1,4})|values\s*\(\s*(\d{1,4})\s*\))\s+union\s+all\s+select\s+n\s*\+\s*1\s+from\s+t\s+where\s+n\s*<\s*(\d{1,4})\s*\)\s*select\s+(?:n|\*)\s+from\s+t(?:\s+order\s+by\s+n)?$/i.exec(sql.trim());
+  return match && Number(match[3]) - Number(match[1] || match[2]) < 150;
+}
+
+// Dynamic PIVOT is safe here because each literal row contributes at most one column.
+function literalPivot(sql) {
+  const m = /^with\s+s\s*\(\s*item\s*,\s*q\s*,\s*amt\s*\)\s+as\s*\(\s*values\s*([\s\S]+?)\s*\)\s*select\s+\*\s+from\s*\(\s*pivot\s+s\s+on\s+q\s+using\s+sum\s*\(\s*amt\s*\)\s+group\s+by\s+item\s*\)$/i.exec(sql.trim());
+  if (!m) return false;
+  const rows = m[1].split(/\)\s*,\s*\(/);
+  return rows.length <= 15 && rows.every((row,i) =>
+    /^\(\s*'[a-z0-9_]{1,16}'\s*,\s*'[a-z0-9_]{1,16}'\s*,\s*-?\d{1,8}\s*\)$/i.test(
+      (i ? '(' : '') + row + (i + 1 < rows.length ? ')' : '')));
+}
+
 function scriptStep(part, state, group) {
   const {sql} = part;
   const core = sql.replace(/'(?:''|[^'\r\n]){0,128}'/g, "'?'").toLowerCase();
+  const inspect = /^(describe|explain)\s+(select\b[\s\S]+)$/i.exec(sql);
+  if (inspect) {
+    const query = checked(inspect[2], true, group, state.names);
+    const label = inspect[1].toUpperCase();
+    return label === 'EXPLAIN' ? {label, execute:'EXPLAIN ' + query} : {label, query:'DESCRIBE ' + query};
+  }
+  if (sql.length <= 3000) {
+    const index = /^create\s+index\s+(demo_[a-z_]{1,32}|idx_demo_id)\s+on\s+([a-z_]+)\s*\(\s*id\s*\)$/i.exec(sql);
+    const comment = /^comment\s+on\s+table\s+([a-z_]+)\s+is\s+'[^'\r\n]{1,80}'$/i.exec(sql);
+    if (index || comment) {
+      if (!state.names.has((index ? index[2] : comment[1]).toLowerCase()))
+        throw Error('只能操作本段创建的临时表。');
+      return {label:index ? 'CREATE INDEX' : 'COMMENT',command:sql};
+    }
+    const meta = /^select\s+(table_name|comment|index_name)\s+from\s+(information_schema\.tables|duckdb_tables\(\)|duckdb_indexes\(\))\s+where\s+(table_name|index_name)\s*=\s*'([a-z_]+)'$/i.exec(sql);
+    if (meta && state.names.size && /^(table_name information_schema\.tables table_name|comment duckdb_tables\(\) table_name|index_name duckdb_indexes\(\) index_name)$/.test(meta.slice(1,4).join(' ').toLowerCase()))
+      return {label:'SELECT',query:sql+" AND " + (meta[2].includes('.') ? "table_catalog='temp'" : "database_name='temp'")};
+  }
   const verb = core.split(/\s+/)[0];
   if (/^(select|with|values|pivot|unpivot)\b/.test(core)) {
     const names = new Set([...state.names, ...state.macros]);
@@ -347,20 +389,41 @@ function scriptStep(part, state, group) {
     if (state.transaction) throw Error('请在事务之外定义和调用教学对象。');
     return definition(sql,state,group);
   }
+  const setup = /^create\s+or\s+replace\s+temp\s+(table|view)\s+(account|transactions|demo_employees|demo_salary_history|demo_events|demo_dirty|demo_nested)\s+as\s+(select\b[\s\S]+)$/i.exec(sql);
+  if (setup && !group && sql.length <= 3000) {
+    const name = setup[2].toLowerCase();
+    if (state.names.has(name) || state.transaction) throw Error('请在事务外使用独立的样例名称。');
+    const shape = setup[3].replace(/'(?:''|[^'])*'/g,"''");
+    const literal = /^select\s+\*\s+from\s+\(\s*values\s+([\s\S]+)\)\s+(?:as\s+)?t\s*\([a-z_,\s]+\)$/i.exec(shape);
+    const nested = name === 'demo_nested' && state.names.has('demo_employees') &&
+      /^select\s+[\w.,\s:()=]+\s+from\s+demo_employees\s+e\s+join\s+\(\s*values\s+([\s\S]+)\)\s+n\s*\([a-z_,\s]+\)\s+using\s*\(\s*id\s*\)$/i.exec(shape);
+    const rows = (literal || nested)?.[1];
+    if (!rows || /[^\d.,\s'()[\]-]/.test(rows.replace(/\b(?:date|timestamp|null|map)\b/gi,'')) ||
+        (shape.match(/\bselect\b/gi) || []).length !== 1 ||
+        (shape.match(/\b(?:from|join|union|range|generate_series|unnest)\b/gi) || []).length !== (literal ? 1 : 2))
+      throw Error('临时样例需要用 VALUES 构造数据。');
+    const body = checked(setup[3],true,null,new Set([...state.names,'transaction_id','event_at','event_id','change_amount','raw_name','raw_salary','raw_checkin','employee_code','email','e']));
+    state.names.add(name);
+    return {label:'CREATE TEMP ' + setup[1].toUpperCase(),command:'CREATE TEMP ' + setup[1] + ' ' + name + ' AS ' + body,query:'SELECT * FROM ' + name};
+  }
   if (sql.length > 3000 || /[^\w\s.,:()=<>!+*/%'-]|--|\/\*|\d{100}/.test(core.replaceAll("'?'", ' ')) ||
       core.replaceAll("'?'", ' ').includes("'"))
     throw Error('脚本包含不支持的符号或过长的语句。');
+  if (/^create\s+table\s+orders\s*\(\s*order_id\s+varchar\s+primary\s+key\s*,\s*customer_id\s+varchar\s+not\s+null\s*,\s*placed_at\s+timestamp\s+not\s+null\s*,\s*status\s+varchar\s+not\s+null\s*\)$/i.test(sql) && !group && !state.names.has('orders')) {
+    state.names.add('orders');
+    return {label:'CREATE TABLE',command:sql.replace(/^create/i,'CREATE TEMP'), query:'SELECT * FROM orders'};
+  }
   const create = /^create\s+(?:temp(?:orary)?\s+)?(table|view)\s+([a-z_]\w*)\b/.exec(core);
   if (create) {
     const [,kind,name] = create;
-    if (!/^(?:demo_[a-z_]{1,32}|t|v|tt|tv|tmp_[a-z_]{1,32})$/.test(name) ||
+    if (!/^(?:demo_[a-z_]{1,32}|idx_demo|t|v|tt|tv|tmp_[a-z_]{1,32})$/.test(name) ||
         state.names.has(name) || state.macros.has(name) || /^demo_(employees|events|dirty|salary_history|nested)$/.test(name))
       throw Error('请为本段临时表或视图使用独立的 demo_ 或 tmp_ 名称。');
     const body = sql.slice(create[0].length).trim();
     const as = /^as\s+([\s\S]+)$/i.exec(body);
     if (as) checked(as[1], true, group, state.names);
     else if (kind !== 'table' || !/^\([\w\s(),>=]+\)$/.test(body) ||
-             body.match(/\w+/g)?.some(w => !/^(id|name|v|salary|dept|employee_code|snapshot_date|amount|integer|varchar|date|primary|key|not|null|unique|check|0)$/i.test(w)))
+             body.match(/\w+/g)?.some(w => !/^(id|x|name|v|salary|dept|employee_code|snapshot_date|amount|integer|varchar|date|primary|key|not|null|unique|check|0)$/i.test(w)))
       throw Error('只支持简单的临时表定义或 AS 查询。');
     state.names.add(name);
     return {command:'CREATE TEMP ' + kind + ' ' + name + ' ' + body, label:'CREATE ' + kind.toUpperCase()};
@@ -415,12 +478,13 @@ function checked(query, inline, group, names = new Set()) {
     if (core.includes(';')) fail('一次只能运行一条查询，请选择其中一条。', core.indexOf(';'));
     if (/\b(read_\w+|parquet_scan|csv_scan|information_schema)\b/i.test(core))
       throw Error('示例依赖文件或数据库目录，浏览器只使用独立的内存数据。');
+    if (series(sql) || literalPivot(sql)) return sql;
     if (/\bpivot\b/i.test(core) && !/\bin\s*\(/i.test(core))
       throw Error('请用 IN 指定 PIVOT 输出列，避免自动探测。');
     if (/\binto\b/i.test(core) && (!/\bunpivot\b/i.test(core) || /\binto\b(?!\s+name\b)/i.test(core)))
       throw Error('不支持写入。');
     if (/\bwith\s+recursive\b/i.test(core))
-      throw Error('浏览器只支持非递归查询。');
+      throw Error('递归仅支持 t(n) 每次加 1、以 n < 整数终止，最多 150 行。');
     if (!group && !names.size && (/\bfrom\s+(demo_\w+|main\b|users\b|students\b|customers\b|transactions\b|order_stage_history\b)/i.test(core)
         || (/^\s*select\b/i.test(core) && /\bfrom\s+account\b/i.test(core))))
       throw Error('本段依赖尚未装载的示例表，请使用含 VALUES 的独立查询。');
@@ -430,17 +494,25 @@ function checked(query, inline, group, names = new Set()) {
   if (inline) boundedExamples(sql, core, fail);
   const invalid = (inline ? core.replace(/[{}]/g, ' ').replace(/\|\|/g, '  ') : core).search(/[^\w\s.,:()[\]=<>!+*/%-]|--|\/\*/);
   if (invalid >= 0) fail(inline ? '不支持该符号或块注释，请使用单条查询。' : '仅支持单条只读查询，不能包含注释或其他语句。', invalid);
-  if ((core.match(/\bselect\b/gi) || []).length > 4) throw Error('查询最多可包含 4 个 SELECT。');
+  const selects = (core.match(/\bselect\b/gi) || []).length;
+  // Allow the four simple projections of a symmetric bag difference.
+  const difference = inline && selects === 7 &&
+    (core.match(/\bselect\s+\*\s+from\s+(?:actual|expected)\b/gi) || []).length === 4 &&
+    (core.match(/\bexcept\s+all\b/gi) || []).length === 2;
+  if (selects > 4 && !difference) throw Error('查询最多可包含 4 个 SELECT。');
   for (const match of core.matchAll(/[a-z_]\w*/gi))
     if (!names.has(match[0].toLowerCase()) && !words.has(match[0].toUpperCase()) && !(group && sampleWords.has(match[0].toUpperCase())) && !(inline && examples.has(match[0].toUpperCase()))) fail('实验不支持该名称或函数：' + match[0], match.index);
   return sql;
 }
 
-function scalar(value, type) {
+function scalar(value, type, special) {
   if (value == null) return null;
   if (typeof value === 'bigint')
     return Number.isSafeInteger(Number(value)) ? Number(value) : String(value);
-  if (typeof value === 'number' && !Number.isFinite(value)) throw Error('计算结果超出有限数范围。');
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    if (special) return String(value);
+    throw Error('计算结果超出有限数范围。');
+  }
   if (type.typeId === 8 || type.typeId === 10)
     return new Date(Number(value)).toISOString().slice(0, type.typeId === 8 ? 10 : type.timezone ? 24 : 23);
   if (typeof value === 'object') return String(value);
@@ -487,6 +559,11 @@ self.onmessage = async ({data:{prepare,sql,data,parquet,excel,json,icu,eh}}) => 
           const step = planFile(part,state);
           if (step.group && group && step.group !== group) throw Error('同一代码块只能使用一组样例。');
           group ||= step.group;
+          return step;
+        }
+        if (!multiple && inline && /^(?:describe|explain|create\s+(?:or\s+replace\s+temp\s+(?:table|view)|table\s+orders\b))\s*/i.test(part.sql)) {
+          const step = scriptStep(part,state,group);
+          if (!step.query && !step.execute) throw Error('请提供可预览的查询。');
           return step;
         }
         return multiple ? scriptStep(part, state, group) : {query:checked(part.sql, inline, group)};
@@ -544,15 +621,15 @@ self.onmessage = async ({data:{prepare,sql,data,parquet,excel,json,icu,eh}}) => 
 
 function readTable(query) {
   const result = connection.query('SELECT * FROM (' + query + ') AS museum_result LIMIT 151');
-  return resultTable(result);
+  return resultTable(result, /\b(?:isinf|isnan|isfinite)\s*\(/i.test(query.replace(/'(?:''|[^'])*'/g,'')));
 }
 
-function resultTable(result) {
+function resultTable(result, special = false) {
   const fields = result.schema.fields;
   if (fields.length > 16) throw Error('请将结果限制在 16 列内。');
   if (result.numRows > 150) throw Error('结果超过 150 行，请添加 LIMIT。');
   const vectors = fields.map((_,i) => result.getChildAt(i));
   const rows = Array.from({length:result.numRows}, (_,i) =>
-    vectors.map((v,j) => scalar(v.get(i), fields[j].type)));
+    vectors.map((v,j) => scalar(v.get(i), fields[j].type, special)));
   return {columns:fields.map(f => f.name), rows};
 }
