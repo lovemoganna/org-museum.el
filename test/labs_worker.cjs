@@ -16,7 +16,7 @@ const extensions = [];
 global.XMLHttpRequest = class {
   open(method, url) {
     assert.equal(method,'GET');
-    assert.match(url, /^http:\/\/localhost\/extensions\/v1\.4\.3\/wasm_mvp\/(parquet|excel)\.duckdb_extension\.wasm$/);
+    assert.match(url, /^http:\/\/localhost\/extensions\/v1\.4\.3\/wasm_mvp\/(parquet|excel|json|icu)\.duckdb_extension\.wasm$/);
     this.path = new URL(url).pathname.slice(1);
   }
   send() {
@@ -68,19 +68,32 @@ async function testDeadlines() {
   try {
     const sql = 'SELECT id FROM orders';
     for (const [sample,flags] of [
-      ["SELECT 'excel' -- read_parquet",{}],
+      ["SELECT 'excel JSON' -- read_parquet current_date",{}],
+      ["SELECT json_valid('bad')",{json:true}],
+      ["SELECT current_date",{icu:true}],
+      ["SELECT to_json(now())",{json:true,icu:true}],
       ["SELECT * FROM read_xlsx('fixtures/employees.xlsx')",{excel:true}],
       ["SELECT * FROM read_parquet('fixtures/users.parquet')",{parquet:true}],
       ["LOAD parquet; LOAD excel",{parquet:true,excel:true}]
     ]) {
-      const pending = execute(sample,null);
+      const controller = new AbortController();
+      const pending = execute(sample,null,null,controller.signal);
       assert.deepEqual(worker.sent,[{prepare:true,...flags}]);
-      worker.deliver({error:'cancelled'});
-      await assert.rejects(pending,/cancelled/);
+      const originalWorker = worker;
+      controller.abort();
+      await assert.rejects(pending,/已停止/);
+      assert.equal(worker, originalWorker);
     }
     let ready = 0;
     const slow = execute(sql, data, () => ++ready);
     assert.deepEqual(worker.sent, [{prepare:true}]);
+    const first = worker;
+    deadline(60000).fn();
+    await Promise.resolve();
+    assert.notEqual(first, worker);
+    assert.ok(first.terminated);
+    first.deliver({ready:true});
+    assert.equal(ready,0);
     deadline(60000).fn();
     await assert.rejects(slow, /加载超过 60 秒/);
     worker.deliver({ready:true});
@@ -99,6 +112,7 @@ async function testDeadlines() {
 
     const invalid = execute(sql, data);
     worker.deliver({ready:true});
+    worker.deliver({ready:true});
     worker.deliver({error:'invalid',line:3});
     await assert.rejects(invalid, {message:'invalid',line:3});
     assert.equal(timers.size,0);
@@ -109,7 +123,7 @@ async function testDeadlines() {
 }
 (async () => {
   global.process = undefined; // choose the browser environment in Emscripten
-  try { await self.onmessage({data:{prepare:true,excel:true,parquet:true}}); }
+  try { await self.onmessage({data:{prepare:true,excel:true,parquet:true,json:true,icu:true}}); }
   finally { global.process = nodeProcess; }
   assert.deepEqual(answer, {ready:true});
   assert.deepEqual((await run('SELECT sign(-5),sign(0),sign(5);',null)).rows,[[-1,0,1]]);
@@ -169,8 +183,8 @@ async function testDeadlines() {
 
   const csv = await inline("SELECT * FROM read_csv('fixtures/users.csv')");
   assert.deepEqual(csv.rows,[[1,'Alice'],[2,'Bob']]);
-  assert.equal(extensions.length,2);
-  for (const name of ['excel','parquet'])
+  assert.equal(extensions.length,4);
+  for (const name of ['excel','parquet','json','icu'])
     assert.deepEqual((await inline('LOAD '+name)).rows,[[name,true]]);
   const parquet = await inline("SELECT * FROM read_parquet('fixtures/users.parquet')");
   assert.deepEqual(parquet.rows,csv.rows);
@@ -193,6 +207,12 @@ async function testDeadlines() {
     "SELECT * FROM read_parquet('fixtures/users.csv')"
   ]) assert.ok((await inline(sql)).error,sql);
   console.log('files: CSV, native Parquet and Excel, round trips, signed local extensions and path restrictions passed');
+  assert.deepEqual((await inline("SELECT json_valid('bad'), json_extract('{\"a\":1}', '$.a')")).rows,[[false,'1']]);
+  assert.deepEqual((await inline("COPY (SELECT 42 AS id) TO 'chunk_demo.json' (FORMAT JSON); SELECT * FROM read_json('chunk_demo.json')")).results[1].rows,[[42]]);
+  assert.ok((await inline("SELECT * FROM read_json('https://example.invalid/users.json')")).error);
+  assert.deepEqual((await inline("SELECT (TIMESTAMP '2026-10-01 09:00:00' AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'UTC'")).rows,[['2026-10-01T01:00:00.000']]);
+  assert.deepEqual((await inline("SELECT (TIMESTAMP '2026-07-01 12:00:00' AT TIME ZONE 'America/New_York') AT TIME ZONE 'UTC', (TIMESTAMP '2026-01-01 12:00:00' AT TIME ZONE 'America/New_York') AT TIME ZONE 'UTC'")).rows,[['2026-07-01T16:00:00.000','2026-01-01T17:00:00.000']]);
+  console.log('JSON, ICU, daylight saving and offline file checks passed');
   await testDeadlines();
   console.log('worker: initialization, separate load/execution deadlines and error lines passed');
 })().catch(error => {console.error(error);process.exitCode=1;});

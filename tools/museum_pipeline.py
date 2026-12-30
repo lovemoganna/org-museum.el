@@ -339,7 +339,7 @@ def parse_lab(value):
 
 
 SQL_EXTENSIONS = tuple(f"extensions/v1.4.3/wasm_mvp/{name}.duckdb_extension.wasm"
-                       for name in ("parquet", "excel"))
+                       for name in ("parquet", "excel", "json", "icu"))
 SQL_RUNTIME = (*SQL_EXTENSIONS, "formatter.js", "formatter.LICENSE", "sql.js", "worker.js", "duckdb.js", "duckdb-mvp.wasm", "duckdb.LICENSE")
 
 

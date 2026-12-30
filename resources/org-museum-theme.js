@@ -8,7 +8,37 @@
   // Shared controls for article and dynamically inserted related-reading code.
   // Resolve from the theme script, including on nested and archived articles.
   var sqlModule = document.currentScript && document.currentScript.src
-    ? new URL('labs/sql.js', document.currentScript.src).href : null;
+    ? new URL('labs/sql.js?v=3', document.currentScript.src).href : null;
+  var readySql, importSequence = 0;
+  async function loadSql(signal, status) {
+    if (readySql) return readySql;
+    // An import cannot be cancelled by the browser. Stop waiting immediately,
+    // and use a fresh URL on retry so a stalled import cannot block the next one.
+    for (var attempt = 0; attempt < 2; attempt++) {
+      if (signal.aborted) throw signal.reason;
+      var url = new URL(sqlModule);
+      if (importSequence++) url.searchParams.set('attempt', String(importSequence));
+      status.textContent = attempt ? '模块加载较慢或失败，正在重试…' : '正在加载 SQL 模块…';
+      try {
+        readySql = await new Promise(function (resolve, reject) {
+          var timer = setTimeout(function () { finish(reject, Error('加载超时')); }, attempt ? 30000 : 12000);
+          function cancel() { finish(reject, signal.reason); }
+          function finish(callback, value) {
+            clearTimeout(timer);
+            signal.removeEventListener('abort', cancel);
+            callback(value);
+          }
+          signal.addEventListener('abort', cancel, {once:true});
+          import(url.href).then(function (m) { finish(resolve, m); }, function (e) { finish(reject, e); });
+        });
+        return readySql;
+      } catch (error) {
+        if (signal.aborted) throw error;
+        if (attempt) throw Error('SQL 模块加载失败，请检查网络后再次点击运行。');
+      }
+    }
+  }
+
   function attachSqlRunner(pre, code, copy) {
     var run = document.createElement('button');
     run.type = 'button';
@@ -176,11 +206,11 @@
         });
       }
       try {
-        var module = await import(sqlModule);
+        var module = await loadSql(controller.signal, status);
         var group = pre.dataset.museumDataset;
         var result = await module.execute(currentSql(), group ? {museumDataset:group} : null, function () {
           status.textContent = 'DuckDB-Wasm 正在执行…';
-        }, controller.signal);
+        }, controller.signal, function (message) { status.textContent = message; });
         var steps = result.results || [result];
         showSteps(steps, !!result.results);
         status.textContent = 'DuckDB-Wasm · ' +

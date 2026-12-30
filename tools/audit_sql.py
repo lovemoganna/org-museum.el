@@ -56,7 +56,7 @@ def audit(site, assets):
     with local_wasm(assets / 'duckdb-mvp.wasm') as origin, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv('MUSEUM_TEST_CHROMIUM') or None)
         page = browser.new_page()
-        files = {origin + name: assets / name for name in ('worker.js', 'duckdb.js', *SQL_EXTENSIONS)}
+        files = {origin + name: assets / name for name in ('worker.js', 'duckdb.js', 'sql.js', *SQL_EXTENSIONS)}
         def intercept(route):
             url = route.request.url
             if url == origin:
@@ -74,6 +74,7 @@ def audit(site, assets):
         page.route('**/*', intercept)
         page.goto(origin)
         results = page.evaluate("""async queries => {
+          const {preparation} = await import('/sql.js');
           let worker;
           function ask(payload, ms) {
             return new Promise((resolve,reject)=>{
@@ -86,12 +87,12 @@ def audit(site, assets):
           const rows=[];
           let previous;
           for (const {sql,dataset,index} of queries.sort((a,b)=>String(a.dataset).localeCompare(String(b.dataset)))) {
-            const parquet = /\\b(?:read_parquet|parquet)\\b/i.test(sql);
-            const excel = /\\b(?:read_xlsx|xlsx|excel)\\b/i.test(sql);
-            if (parquet || excel || previous !== dataset) { worker?.terminate(); worker=null; previous=dataset; }
+            const prepare = preparation(sql,null);
+            const fresh = Object.keys(prepare).length > 1;
+            if (fresh || previous !== dataset) { worker?.terminate(); worker=null; previous=dataset; }
             if(!worker) {
               worker=new Worker('/worker.js');
-              const reply=await ask({prepare:true,parquet,excel},60000);
+              const reply=await ask(prepare,60000);
               if (!reply.ready) throw Error(reply.error);
             }
             try {
@@ -100,7 +101,7 @@ def audit(site, assets):
                 rows[index] = {steps:r.results.map(s=>({label:s.label,count:s.rows?.length,columns:s.columns?.length}))};
               } else rows[index] = (r.error ? {error:r.error.split('\\n')[0],line:r.line} :
                         {count:r.rows.length,columns:r.columns.length});
-              if (r.results || /\\b(?:create|read_csv|read_parquet|read_xlsx|copy)\\b/i.test(sql)) {worker.terminate();worker=null;}
+              if (fresh || r.results || /\\b(?:create|read_csv|read_parquet|read_xlsx|copy)\\b/i.test(sql)) {worker.terminate();worker=null;}
             } catch(e) {
               if(e.message!=='timeout') throw e;
               rows[index] = {error:'timeout'};
