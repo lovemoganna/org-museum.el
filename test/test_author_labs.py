@@ -47,3 +47,14 @@ class AuthorTests(unittest.TestCase):
         with self.assertRaisesRegex(Invalid, "第 5 行"):
             run(dict(source="* X\n:PROPERTIES:\n:CUSTOM_ID: abc\n:END:\n#+MUSEUM_LAB: "
                      + value.replace("[30,2]", "[999,2]")))
+
+    def test_changed_batch_reports_only_invalid_rows(self):
+        value = build("average", "abc", form("average"))
+        items = [dict(anchor="abc", value=value), dict(anchor="abc", value=value, duplicate=True),
+                 dict(anchor="other", value=value), dict(anchor="abc", value="{"),
+                 dict(table="#+MUSEUM_INTERACTIVE: average\n| 数值 |\n| 1 |\n| 2 |\n"),
+                 dict(table="#+MUSEUM_INTERACTIVE: average\n| 数值 |\n| x |\n| 2 |\n")]
+        issues = run(dict(changes=items))["issues"]
+        self.assertEqual([bool(issue) for issue in issues], [False, True, True, True, False, True])
+        self.assertIn("重复", issues[1])
+        self.assertIn("CUSTOM_ID", issues[2])

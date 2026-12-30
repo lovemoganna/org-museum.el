@@ -137,7 +137,30 @@ def build(kind, anchor, text):
     return value
 
 
+def changed_issue(item):
+    """Validate one local edit in isolation. Full publication checks still apply."""
+    try:
+        if "table" in item:
+            if not metadata(item["table"]).get("_tables"):
+                return "请检查表格声明"
+        else:
+            anchor = item["anchor"]
+            if not anchor:
+                return "请在标题下紧接含 CUSTOM_ID 的属性抽屉"
+            if item.get("duplicate"):
+                return "本篇实验 ID 重复，每个标题只保留一条声明"
+            if lab_anchor(parse_lab(item["value"])) != anchor:
+                return "实验与当前标题的 CUSTOM_ID 不匹配"
+    except (ValueError, TypeError, KeyError, IndexError, ArithmeticError, RecursionError) as exc:
+        if "table" in item and isinstance(exc, Invalid):
+            return re.sub(r"^第 \d+ 行 MUSEUM_INTERACTIVE：", "", str(exc))
+        return "请检查实验声明、数据及预期结果"
+    return None
+
+
 def run(req):
+    if "changes" in req:
+        return dict(issues=[changed_issue(item) for item in req["changes"]])
     if "source" in req:
         labs = metadata(req["source"]).get("_labs", [])
         if req.get("value") and parse_lab(req["value"]) not in labs:

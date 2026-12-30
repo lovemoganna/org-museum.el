@@ -362,7 +362,7 @@
           (case-fold-search t) value)
       (while (re-search-forward "^[ \t]*#\\+MUSEUM_LAB:" limit t)
         (let ((element (org-element-at-point)))
-          (when (and (eq (org-element-type element) 'keyword)
+          (when (and (org-museum--lab-keyword-p element)
                      (equal (org-element-property :key element) "MUSEUM_LAB"))
             (when value (user-error "本节包含多个实验，请按标题拆分"))
             (setq value (org-element-property :value element)))))
@@ -479,6 +479,225 @@
     ("均值与空值" . "average") ("窗口排名 · sql-win-009" . "rank")
     ("连接对比 · sql-join-002" . "join") ("同币种均值 · m03" . "mean")))
 
+(defconst org-museum--lab-metrics
+  '(("variable" terms "个样本") ("shared" links "条关联") ("balance" entries "笔流水")
+    ("relation" nodes "个实体") ("process" steps "个步骤") ("decision" options "个选项")
+    ("average" values "个数值") ("rank" cases "个场景") ("join" cases "个场景")
+    ("mean" cases "个场景")))
+
+(defun org-museum--lab-summary (value)
+  "Summarize known JSON locally. Never evaluate or display user-supplied labels."
+  (when (<= (length value) 16384)
+    (ignore-errors
+      (let* ((lab (json-parse-string value :object-type 'alist))
+             (kind (alist-get 'kind lab))
+             (metric (assoc kind org-museum--lab-metrics))
+             (rows (alist-get (cadr metric) (if (eq (cadr metric) 'cases) lab (alist-get 'data lab))))
+             (title (car (rassoc kind org-museum--lab-choices))))
+        (when (and metric title (vectorp rows))
+          (format "▶ %s · %d %s" (car (split-string title " · ")) (length rows) (nth 2 metric)))))))
+
+(defun org-museum--drop-lab-overlay (overlay &rest _)
+  (delete-overlay overlay))
+
+(defun org-museum--lab-overlay (tag)
+  (cl-find-if (lambda (o) (overlay-get o tag)) (overlays-at (line-beginning-position))))
+
+(defun org-museum--line-overlay (tag)
+  (let ((o (make-overlay (line-beginning-position) (line-end-position))))
+    (overlay-put o tag t)
+    (overlay-put o 'evaporate t)
+    (dolist (hook '(modification-hooks insert-in-front-hooks insert-behind-hooks))
+      (overlay-put o hook '(org-museum--drop-lab-overlay)))
+    o))
+
+(defun org-museum--lab-keyword-p (element)
+  (and (eq (org-element-type element) 'keyword)
+       (not (org-element-lineage element '(quote-block center-block special-block
+                                          comment-block example-block src-block export-block)))))
+
+(defun org-museum--protect-folded-lab ()
+  "Reveal the source before a keystroke can edit hidden characters."
+  (when (and (not (use-region-p))
+             (memq this-command '(org-delete-backward-char org-delete-char delete-char
+                                  delete-forward-char backward-delete-char-untabify
+                                  delete-backward-char backward-kill-word kill-word
+                                  org-self-insert-command self-insert-command yank org-yank)))
+    (when-let* ((o (org-museum--lab-overlay 'museum-fold)))
+      (delete-overlay o)
+      (setq this-command #'ignore)
+      (message "已展开实验，原文未修改。TAB 可重新折叠"))))
+
+(defun org-museum--fold-lab-line ()
+  (save-excursion
+    (beginning-of-line)
+    (let ((case-fold-search t))
+      (when (and (looking-at-p "^[ \t]*#\\+MUSEUM_LAB:")
+                 (not (org-museum--lab-overlay 'museum-fold)))
+        (let ((element (org-element-at-point)))
+          (when (org-museum--lab-keyword-p element)
+            (when-let* ((label (org-museum--lab-summary (org-element-property :value element))))
+              (let ((o (org-museum--line-overlay 'museum-fold)))
+                (add-hook 'pre-command-hook #'org-museum--protect-folded-lab nil t)
+                (overlay-put o 'display (propertize label 'face 'org-meta-line))
+                (overlay-put o 'help-echo "TAB 展开声明 · M-x org-museum-interactive 管理实验")
+                t))))))))
+
+(defun org-museum--toggle-lab-line ()
+  (when (and (not (region-active-p)) (not (org-at-heading-p)))
+    (if-let* ((o (org-museum--lab-overlay 'museum-fold)))
+        (progn (delete-overlay o) t)
+      (org-museum--fold-lab-line))))
+
+(defvar-local org-museum--saved-experiments nil)
+
+(defun org-museum--lab-section-id ()
+  "Match the publisher's immediate property drawer placement."
+  (save-excursion
+    (unless (org-before-first-heading-p)
+      (org-back-to-heading t)
+      (when (save-excursion (forward-line) (looking-at-p "^[ \t]*:PROPERTIES:[ \t]*$"))
+        (org-entry-get nil "CUSTOM_ID")))))
+
+(defun org-museum--table-snippet ()
+  "Capture the literal table, including the second side of a JOIN."
+  (save-excursion
+    (let ((start (point))
+          (join (looking-at-p "^[ \t]*#\\+MUSEUM_INTERACTIVE:[ \t]+join\\b")))
+      (forward-line)
+      (while (looking-at-p "^[ \t]*|") (forward-line))
+      (when join
+        (while (and (not (eobp)) (looking-at-p "^[ \t]*$")) (forward-line))
+        (while (looking-at-p "^[ \t]*|") (forward-line)))
+      (buffer-substring-no-properties start (point)))))
+
+(defun org-museum--experiments (&optional fold)
+  "Return positions and literal inputs. Ignore prose, examples and source blocks."
+  (let ((case-fold-search t) (counts (make-hash-table :test 'equal)) items)
+    (goto-char (point-min))
+    (while (re-search-forward "^[ \t]*#\\+MUSEUM_\\(LAB\\|INTERACTIVE\\):" nil t)
+      (let ((lab (equal (upcase (match-string 1)) "LAB")))
+        (save-excursion
+          (beginning-of-line)
+          (when (org-museum--lab-keyword-p (org-element-at-point))
+            (when (and fold lab) (org-museum--fold-lab-line))
+            (push (cons (point)
+                        (if lab
+                            (let ((id (or (org-museum--lab-section-id) "")))
+                              (cl-incf (gethash id counts 0))
+                              (list (cons 'anchor id)
+                                    (cons 'value (org-element-property :value (org-element-at-point)))))
+                          (list (cons 'table (org-museum--table-snippet)))))
+                  items)))))
+    (dolist (item items)
+      (when-let* ((id (alist-get 'anchor (cdr item))))
+        (when (> (gethash id counts) 1)
+          (push (cons 'duplicate t) (cdr item)))))
+    (nreverse items)))
+
+(defvar-local org-museum--pending-lab-check nil)
+
+(defun org-museum--show-lab-issues (changed issues)
+  (let (first)
+    (cl-mapc
+     (lambda (item issue)
+       (goto-char (car item))
+       (when-let* ((o (org-museum--lab-overlay 'museum-warning))) (delete-overlay o))
+       (if issue
+           (let ((o (org-museum--line-overlay 'museum-warning)))
+             (overlay-put o 'after-string (propertize (concat "  ⚠ " issue) 'face 'warning))
+             (unless first (setq first (format "第 %d 行：%s" (line-number-at-pos) issue))))
+         (org-museum--fold-lab-line)))
+     changed (append issues nil))
+    ;; Managed files already get a minibuffer warning from source sync.
+    (when (and first
+               (not (and (bound-and-true-p org-museum-source-sync-mode)
+                         (org-museum-source-sync--managed-p buffer-file-name))))
+      (message "已保存，实验检查未通过，%s" first))))
+
+(defun org-museum--start-lab-check (changed snapshot)
+  "Check one batch asynchronously. Ignore superseded or stale positions."
+  (let* ((source (current-buffer))
+         (tick (buffer-chars-modified-tick))
+         (default-directory (file-name-directory org-museum--preview-script))
+         (output (generate-new-buffer " *Museum experiment check*"))
+         (payload (json-encode (list (cons 'changes (vconcat (mapcar #'cdr changed)))))))
+    (condition-case err
+        (progn
+          (setq org-museum--pending-lab-check
+                (make-process
+                 :name "museum-experiments" :buffer output :noquery t
+                 :connection-type 'pipe :coding 'utf-8-unix
+                 :command (list (or (bound-and-true-p org-museum-source-sync-python) "python")
+                                "-X" "utf8" (expand-file-name "lab_author.py"))
+                 :sentinel
+                 (lambda (proc _)
+                   (when (memq (process-status proc) '(exit signal))
+                     (unwind-protect
+                         (when (buffer-live-p source)
+                           (with-current-buffer source
+                             (when (eq proc org-museum--pending-lab-check)
+                               (setq org-museum--pending-lab-check nil)
+                               (when (= tick (buffer-chars-modified-tick))
+                                 (org-museum--apply-lab-result proc output changed snapshot)))))
+                       (kill-buffer output))))))
+          (process-send-string org-museum--pending-lab-check payload)
+          (process-send-eof org-museum--pending-lab-check))
+      (error (kill-buffer output) (signal (car err) (cdr err))))))
+
+(defun org-museum--apply-lab-result (proc output changed snapshot)
+  (condition-case nil
+      (let ((issues (and (zerop (process-exit-status proc))
+                         (with-current-buffer output
+                           (alist-get 'issues (json-parse-string (buffer-string)
+                                                                :object-type 'alist :null-object nil))))))
+        (unless (and (vectorp issues) (= (length issues) (length changed)))
+          (error "Invalid experiment check"))
+        (save-match-data
+          (save-excursion
+            (save-restriction
+              (widen)
+              (org-museum--show-lab-issues changed issues))))
+        (setq org-museum--saved-experiments snapshot))
+    (error (message "已保存，实验检查未完成，请检查本地 Python 环境"))))
+
+(defun org-museum--check-saved-experiments ()
+  "Validate only changed inputs. Moving unchanged declarations is free."
+  (when (and buffer-file-name (not (file-remote-p buffer-file-name)))
+    (save-match-data
+      (save-excursion
+        (save-restriction
+          (widen)
+          (condition-case err
+              (let* ((current (org-museum--experiments))
+                     (snapshot (mapcar #'cdr current))
+                     (previous (make-hash-table :test 'equal))
+                     changed)
+                (when-let* ((old org-museum--pending-lab-check))
+                  (setq org-museum--pending-lab-check nil)
+                  (when (process-live-p old) (delete-process old)))
+                (dolist (key org-museum--saved-experiments)
+                  (cl-incf (gethash key previous 0)))
+                (dolist (item current)
+                  (if (> (gethash (cdr item) previous 0) 0)
+                      (cl-decf (gethash (cdr item) previous))
+                    (push item changed)))
+                (if changed (org-museum--start-lab-check (nreverse changed) snapshot)
+                  (setq org-museum--saved-experiments snapshot)))
+            (error (message "已保存，实验检查未完成：%s" (error-message-string err)))))))))
+
+(defun org-museum--enable-labs ()
+  (add-hook 'org-cycle-tab-first-hook #'org-museum--toggle-lab-line -95 t)
+  (when (and buffer-file-name (not (file-remote-p buffer-file-name)))
+    (save-match-data
+      (save-excursion
+        (save-restriction
+          (widen)
+          (setq org-museum--saved-experiments (mapcar #'cdr (org-museum--experiments t)))))))
+  (add-hook 'after-save-hook #'org-museum--check-saved-experiments nil t))
+
+(add-hook 'org-mode-hook #'org-museum--enable-labs 91)
+
 (defun org-museum--author (args &optional locate)
   "Consult the local publisher over stdin without saving the note."
   (let* ((request (json-encode args))
@@ -517,16 +736,32 @@
 (define-derived-mode org-museum-lab-mode text-mode "实验"
   "修改冒号后的内容，复制一行可添加数据。"
   (auto-fill-mode -1)
-  (setq-local header-line-format " C-c C-c  校验并写回笔记     C-c C-k  取消     复制行可添加数据，列用 | 分隔"))
+  (setq-local header-line-format " C-c C-p  预览    C-c C-c  校验并写回    C-c C-k  取消    复制行添加数据，列用 | 分隔"))
+
+(defun org-museum--draft-value ()
+  "Compile the entire form, including any lines outside a narrowing."
+  (save-restriction
+    (widen)
+    (alist-get 'value
+               (org-museum--author
+                (list (cons 'kind (nth 4 org-museum--lab-draft))
+                      (cons 'anchor (nth 5 org-museum--lab-draft))
+                      (cons 'form (buffer-substring-no-properties (point-min) (point-max)))) t))))
+
+(defun org-museum--preview-draft ()
+  "Open the current form in the local preview without changing the source."
+  (interactive)
+  (let ((value (org-museum--draft-value)))
+    (browse-url
+     (org-museum--serve-preview
+      (json-encode (list (cons 'anchor (nth 5 org-museum--lab-draft))
+                         (cons 'value value))) 'lab))))
 
 (defun org-museum--finish-lab ()
   (interactive)
-  (cl-destructuring-bind (source tick pos edit kind anchor) org-museum--lab-draft
-    (let* ((draft (current-buffer))
-           (value (alist-get 'value (org-museum--author
-                                     (list (cons 'kind kind) (cons 'anchor anchor)
-                                           (cons 'form (buffer-substring-no-properties
-                                                        (point-min) (point-max)))) t))))
+  (cl-destructuring-bind (source tick pos edit _kind anchor) org-museum--lab-draft
+    (let ((draft (current-buffer))
+          (value (org-museum--draft-value)))
       (unless (buffer-live-p source) (user-error "原笔记已关闭，表单仍保留"))
       (with-current-buffer source
         (unless (and (derived-mode-p 'org-mode) (= tick (buffer-chars-modified-tick)))
@@ -559,10 +794,12 @@
                  (let ((restored (buffer-chars-modified-tick)))
                    (with-current-buffer draft (setf (nth 1 org-museum--lab-draft) restored))))
                (signal (car err) (cdr err)))))))
+      (with-current-buffer source (org-museum--fold-lab-line))
       (kill-buffer draft)
       (pop-to-buffer source)
       (message "实验已写回，笔记未保存。M-x org-museum-interactive-preview 可预览"))))
 
+(define-key org-museum-lab-mode-map (kbd "C-c C-p") #'org-museum--preview-draft)
 (define-key org-museum-lab-mode-map (kbd "C-c C-c") #'org-museum--finish-lab)
 (define-key org-museum-lab-mode-map (kbd "C-c C-k") #'kill-current-buffer)
 
@@ -586,7 +823,7 @@
             (case-fold-search t))
         (while (re-search-forward "^[ \t]*#\\+MUSEUM_LAB:" end t)
           (when (and (/= pos (line-beginning-position))
-                     (eq (org-element-type (org-element-at-point)) 'keyword))
+                     (org-museum--lab-keyword-p (org-element-at-point)))
             (user-error "本节已有实验，请在原声明行编辑或新建子标题")))))
     (pop-to-buffer (generate-new-buffer (format "*实验 · %s*" (car (rassoc type org-museum--lab-choices)))))
     (org-museum-lab-mode)
@@ -600,7 +837,7 @@
                ("decision" "答案从 1 开始。可追加反例事实、反例答案序号、反例证据缺口。")
                ("rank" "规则 ASC 或 DESC") ("join" "规则 LEFT 或 INNER")
                ("mean" "币种 USDT 或 USDC，规则 GT")
-               (_ "修改示例后按 C-c C-c 写回，C-c C-k 取消")))))
+               (_ "C-c C-p 预览，C-c C-c 写回，C-c C-k 取消")))))
 
 (defun org-museum--manage-lab ()
   (pcase (completing-read "当前实验：" '("预览当前实验" "编辑实验" "检查整篇" "移除实验")
@@ -642,7 +879,7 @@
            (beginning-of-line)
            (let ((case-fold-search t))
              (looking-at-p "^[ \t]*#\\+MUSEUM_LAB:")))
-         (eq (org-element-type (org-element-at-point)) 'keyword))
+         (org-museum--lab-keyword-p (org-element-at-point)))
     (org-museum--manage-lab))
    (t
     (when (org-in-block-p '("src" "example" "export" "comment"))
