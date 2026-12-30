@@ -1,6 +1,7 @@
 ;;; org-museum-interactive.el --- Explicit inline table experiments -*- lexical-binding: t; -*-
 (require 'org)
 (require 'org-table)
+(require 'org-museum-sql)
 (require 'subr-x)
 (require 'cl-lib)
 
@@ -418,16 +419,18 @@
 
 ;;;###autoload
 (defun org-museum-interactive (&optional kind manage)
-  "为当前表格添加实验，已有声明时管理。空行插入例表，声明行按 C-c C-c 复算。"
+  "在 SQL 源块中管理网页运行和样例，在表格中管理实验。空行插入例表，声明行按 C-c C-c 复算。"
   (interactive (list nil t))
   (unless (derived-mode-p 'org-mode) (user-error "请在 Org 笔记中操作"))
-  (when (org-in-block-p '("src" "example" "export" "comment"))
-    (user-error "请在代码块外操作"))
-  (when (and kind (not (rassoc kind org-museum--table-choices))) (user-error "未知实验"))
-  (let* ((case-fold-search t)
-         (start (and manage (org-museum--table-marker))))
-    (if start (org-museum--manage-table start)
-      (org-museum--insert-or-remove-table kind))))
+  (if (and manage (org-museum-sql--at-point))
+      (org-museum-sql)
+    (when (org-in-block-p '("src" "example" "export" "comment"))
+      (user-error "请在代码块外操作"))
+    (when (and kind (not (rassoc kind org-museum--table-choices))) (user-error "未知实验"))
+    (let* ((case-fold-search t)
+           (start (and manage (org-museum--table-marker))))
+      (if start (org-museum--manage-table start)
+        (org-museum--insert-or-remove-table kind)))))
 
 (defun org-museum--insert-or-remove-table (kind)
     (atomic-change-group

@@ -2,6 +2,7 @@
 
 ;; Run in a separate Emacs process.  Legacy HTML is never re-exported.
 (require 'org-museum)
+(require 'org-museum-sql)
 
 (defvar org-museum-pipeline--legacy nil)
 (defvar org-museum-pipeline--paths nil)
@@ -72,27 +73,12 @@ The validated, disposable note-assets directory contains no indexed pages."
 (defun org-museum-pipeline--sql-controls (original block contents info)
   "Forward literal SQL headers without invoking Babel."
   (let ((output (funcall original block contents info)))
-    (if (not (member (downcase (or (org-element-property :language block) ""))
-                     '("sql" "duckdb")))
+    (if (not (org-museum-sql--block-p block))
         output
-      (let ((args (split-string (or (org-element-property :parameters block) "")))
-            dataset run expected-error)
-        (while args
-          (pcase (pop args)
-            (":dataset"
-             (when dataset (error "Duplicate :dataset"))
-             (setq dataset (pop args))
-             (unless (member dataset '("employees" "accounts" "fiat" "students" "customers" "orders"))
-               (error "Unknown SQL :dataset %s" dataset)))
-            (":expect-error"
-             (when expected-error (error "Duplicate :expect-error"))
-             (setq expected-error (pop args))
-             (unless (equal expected-error "duplicate-key")
-               (error "Expected :expect-error duplicate-key")))
-            (":run"
-             (when run (error "Duplicate :run"))
-             (setq run (pop args))
-             (unless (member run '("yes" "no")) (error "Expected :run yes or no")))))
+      (let* ((options (org-museum-sql--read block))
+             (dataset (cdr (assoc ":dataset" options)))
+             (run (cdr (assoc ":run" options)))
+             (expected-error (assoc ":expect-error" options)))
         (if (or dataset expected-error (equal run "no"))
             (replace-regexp-in-string
              "<pre[^>]*>"

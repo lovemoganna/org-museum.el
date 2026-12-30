@@ -2,6 +2,12 @@
 
 ## 在 Emacs 中控制 SQL 样例
 
+光标放在 SQL 或 DuckDB 代码块内，运行 `M-x org-museum-interactive`（也可直接用 `M-x org-museum-sql`）。回车切换「仅展示」与「启用网页运行」，也可以从菜单选择样例数据、恢复自动匹配、设置或取消预期主键冲突。只改源块起始行，不执行 SQL，不自动保存。表格和空行沿用原来的实验操作。
+
+`M-x org-museum-sql-check` 静态检查当前笔记，跳到首个参数错误或提示。检查范围包括三种网页参数的重复和非法值、以 ATTACH / INSTALL / SET 开头的本地操作，以及超过 12000 字符的源块。它不检查完整 SQL 语法或实际结果。
+
+`M-x org-museum-source-sync-now` 中勾选笔记后按 `C-c C-c`，发布确认前自动检查选中的已保存 Org 文件。参数错误会指出文件与行号并停止本次提交。提示随原确认一起显示，不另加确认步骤。直接 Git 推送不经过 Emacs 发布清单，导出时仍使用同一套参数校验。
+
 通过 museum_pipeline 发布时，普通 sql 和 duckdb 源块会按 FROM 或 JOIN 引用的已登记表名自动绑定示例数据。只有点击“运行”才会加载数据，结果旁显示数据集名。每次运行使用独立 DuckDB-Wasm 内存数据库，编辑草稿不修改 Org 文件，也不会重新选择数据集。
 
 ```org
@@ -20,7 +26,7 @@ SELECT * FROM account;
 
 - 默认自动匹配单个数据集。显式 `:dataset` 优先，适合希望在草稿中改查同组表的示例。
 - `:run no` 优先级最高，保留格式化展示、折叠和复制，关闭正文的编辑和运行。请将参数直接写在源块起始行上。
-- `employees` 包含 demo_employees、demo_salary_history、demo_events、demo_dirty、demo_nested。`accounts` 包含 account、transactions。`fiat` 包含 users、fiat_transactions。`students` 包含 students、classes。`customers` 和 `orders` 分别提供 customers 和 order_stage_history。
+- `employees` 包含 demo_employees、demo_salary_history、demo_events、demo_dirty、demo_nested。`accounts` 包含 account、transactions。`fiat` 包含 users、fiat_transactions、crypto_transactions、exchange_rates。`students` 包含 students、classes。`customers` 和 `orders` 分别提供 customers 和 order_stage_history。
 - 在 [datasets.org](resources/labs/datasets.org) 中维护虚构数据，表结构由发布器校验。不要写入真实个人资料。新增表、字段或 SQL 函数需要同步审查白名单。
 - 查询仍受函数白名单限制。自动匹配仅识别常见的未加引号的表引用，不推断跨组查询。
 

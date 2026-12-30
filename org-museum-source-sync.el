@@ -108,6 +108,31 @@
         (setq buffer-read-only t)))
     (display-buffer buffer)))
 
+(defun org-museum-source-sync--sql-summary (rows)
+  "Check the selected on-disk sources before the existing publish confirmation."
+  (let ((total 0) (disabled 0) warnings)
+    (dolist (row rows)
+      (let ((name (alist-get 'path row)))
+        (when (and (string-prefix-p "notes/" name) (string-suffix-p ".org" name)
+                   (not (equal (alist-get 'action row) "delete")))
+          (let ((file (expand-file-name name org-museum-source-sync-root)))
+            (unless (org-museum-source-sync--managed-p file)
+              (user-error "请重新打开发布清单"))
+            (with-temp-buffer
+              (insert-file-contents file)
+              (delay-mode-hooks (org-mode))
+              (pcase-let ((`(,count ,off ,issues) (org-museum-sql--scan)))
+                (cl-incf total count)
+                (cl-incf disabled off)
+                (dolist (issue issues)
+                  (let ((detail (format "%s:%d  %s" name (car issue) (nth 2 issue))))
+                    (if (eq (cadr issue) 'error)
+                        (user-error "%s。请在笔记中运行 M-x org-museum-sql-check" detail)
+                      (push detail warnings))))))))))
+    (if (zerop total) ""
+      (concat (format "SQL %d 块，其中 %d 块仅展示。 " total disabled)
+              (when warnings (format "\n%s\n" (string-join (nreverse warnings) "\n")))))))
+
 (defun org-museum-source-sync--submit ()
   (interactive)
   (when (process-live-p org-museum-source-sync--process) (user-error "已有发布任务"))
@@ -125,8 +150,8 @@
     (dolist (row rows)
       (let ((buf (find-buffer-visiting (expand-file-name (alist-get 'path row) org-museum-source-sync-root))))
         (when (and buf (buffer-modified-p buf)) (user-error "有未保存的选中内容，请保存后重新预览"))))
-    (when (yes-or-no-p (format "公开推送所选 %d 个文件至 main（含 %d 项删除），触发网站发布？ "
-                               (length rows) deletions))
+    (when (yes-or-no-p (format "%s公开推送所选 %d 个文件至 main（含 %d 项删除），触发网站发布？ "
+                               (org-museum-source-sync--sql-summary rows) (length rows) deletions))
       (let ((buffer (generate-new-buffer " *Museum publish*")))
         (setq org-museum-source-sync--process
               (make-process
