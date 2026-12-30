@@ -1,13 +1,15 @@
-"""Serve one validated Org table experiment on a temporary loopback URL."""
+"""Serve one Org SQL block or validated table experiment on a temporary loopback URL."""
 import html
 import json
 import secrets
 import sys
 import time
+import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from museum_pipeline import Invalid, metadata
+from museum_pipeline import (DATASETS, SQL_RUNTIME, Invalid, format_sql_batch, metadata,
+                             sample_database, sql_context, sql_dataset)
 
 ASSETS = Path(__file__).resolve().parents[1] / "resources" / "labs"
 
@@ -40,27 +42,112 @@ mount(previewRoot, JSON.parse(previewRoot.dataset.museumLab));
 </script></body></html>""").encode("utf-8")
 
 
-def serve(text):
+ENGINE = ASSETS.parents[1]
+SQL_FILES = {"org-museum.css", "org-museum-theme.js", "highlight.min.js",
+             "highlight.monokai.min.css", "fonts/NotoSansCJKsc-VF-v2.004.woff2",
+             "fonts/VictorMono-Roman-v1.564.woff2", "fonts/VictorMono-Italic-v1.564.woff2"}
+SQL_FILES.update("labs/" + name for name in SQL_RUNTIME if name.endswith((".js", ".wasm")))
+TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+         ".wasm": "application/wasm", ".woff2": "font/woff2"}
+
+
+def render_sql(text, nonce, route):
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise Invalid("无法读取 SQL 预览参数") from None
+    if not isinstance(data, dict) or not isinstance(data.get("sql"), str):
+        raise Invalid("请选择 SQL 源块")
+    sql = data["sql"].strip()
+    lang, group = data.get("language"), data.get("dataset")
+    if (lang not in ("sql", "duckdb") or data.get("run") not in (None, "yes", "no")
+            or data.get("expected") not in (None, "duplicate-key")
+            or (group is not None and (not isinstance(group, str) or group not in DATASETS))):
+        raise Invalid("请检查 SQL 源块起始行")
+    disabled = data.get("run") == "no"
+    if not sql or (not disabled and len(sql) > 12000):
+        raise Invalid("SQL 不能为空，可运行块最多 12000 字符")
+    group = None if disabled else group or sql_dataset(sql)
+    attrs = ""
+    if disabled:
+        reason = sql_context(sql, False) or "仅展示"
+        attrs = f' data-museum-run="no" data-museum-context="{html.escape(reason)}"'
+    else:
+        if group:
+            attrs += f' data-museum-dataset="{group}"'
+        if data.get("expected"):
+            attrs += ' data-museum-expect-error="duplicate-key"'
+    try:
+        shown = sql if len(sql) > 12000 else format_sql_batch([sql], ENGINE, timeout=3)[sql]
+    except (OSError, subprocess.TimeoutExpired, Invalid, ValueError):
+        raise Invalid("SQL 格式化失败，请检查 Node.js 和本地发布器") from None
+    hint = "仅展示" if disabled else "点击「运行」执行" + (f" · 示例数据 {group}" if group else "")
+    if not disabled and data.get("expected"):
+        hint += " · 预期主键冲突"
+    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SQL 本地预览 · Org Museum</title>
+<link rel="stylesheet" href="{route}/highlight.monokai.min.css">
+<link rel="stylesheet" href="{route}/org-museum.css">
+<style>
+body.preview {{display:flow-root;margin:0;padding:0;min-height:100vh}}
+.preview #content.article-container {{display:block;max-width:980px!important;width:calc(100% - 48px);margin:8vh auto;padding:0;border:0;box-shadow:none;background:transparent}}
+.preview header {{margin-bottom:1.5rem}}
+.preview header h1 {{font-size:1.5rem;margin:0 0 .5rem}}
+.preview header p {{font-size:.9rem;margin:0;color:var(--museum-text-muted)}}
+</style></head><body class="preview"><main id="content" class="article-container">
+<header><h1>SQL 本地预览</h1><p>{hint} · 修改不会写回笔记 · 下次预览时失效，最长 10 分钟</p></header>
+<div class="org-src-container"><pre class="src src-{lang}"{attrs}><code class="language-sql">{html.escape(shown)}</code></pre></div>
+</main><script src="{route}/highlight.min.js"></script>
+<script src="{route}/org-museum-theme.js"></script>
+<script nonce="{nonce}">
+const pre = document.querySelector("pre.src"), code = pre.querySelector("code");
+if (window.hljs) hljs.highlightElement(code);
+window.orgMuseumPrepareCodeBlock(pre,code,"{lang}");
+pre.museumSetCodeExpanded(true);
+</script></body></html>""".encode("utf8")
+
+
+def serve(text, sql=False):
     nonce = secrets.token_urlsafe(24)
-    page = render(text, nonce)
     route = "/" + secrets.token_urlsafe(24)
+    page = render_sql(text, nonce, route) if sql else render(text, nonce)
+    policy = f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+    if sql:
+        policy = (f"default-src 'none'; script-src 'self' 'nonce-{nonce}' 'wasm-unsafe-eval'; "
+                  "style-src 'self' 'unsafe-inline'; font-src 'self'; worker-src 'self'; "
+                  "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
 
     class Preview(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
         def do_GET(self):
-            if self.path != route:
-                self.send_error(404)
-                return
+            if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
+                return self.send_error(403)
+            path = self.path.partition("?")[0]
+            if path == route:
+                content, kind = page, "text/html; charset=utf-8"
+            elif sql and path.startswith(route + "/"):
+                name = path[len(route) + 1:]
+                if name == "labs/datasets.json":
+                    content, kind = sample_database(ENGINE), "application/json"
+                elif name in SQL_FILES:
+                    content = (ASSETS.parent / name).read_bytes()
+                    kind = TYPES[Path(name).suffix]
+                else:
+                    return self.send_error(404)
+            else:
+                return self.send_error(404)
             self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(page)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(content)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "private, max-age=600" if kind == "application/wasm" else "no-store")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Content-Security-Policy", f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+            self.send_header("Content-Security-Policy", policy)
             self.end_headers()
-            self.wfile.write(page)
+            self.wfile.write(content)
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Preview) as server:
         print(f"http://127.0.0.1:{server.server_port}{route}", flush=True)
@@ -72,6 +159,6 @@ def serve(text):
 
 if __name__ == "__main__":
     try:
-        serve(sys.stdin.read())
+        serve(sys.stdin.read(), sql=sys.argv[1:] == ["--sql"])
     except Invalid as exc:
         sys.exit(str(exc))

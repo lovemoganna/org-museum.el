@@ -1,6 +1,7 @@
 ;;; org-museum-interactive.el --- Explicit inline table experiments -*- lexical-binding: t; -*-
 (require 'org)
 (require 'org-table)
+(require 'json)
 (require 'org-museum-sql)
 (require 'subr-x)
 (require 'cl-lib)
@@ -319,12 +320,16 @@
 (defvar org-museum--preview-process nil)
 
 (defun org-museum--serve-table (text)
+  (org-museum--serve-preview text nil))
+
+(defun org-museum--serve-preview (text sql-p)
   (with-temp-buffer
     (let* ((proc (make-process
-                  :name "museum-table" :buffer (current-buffer) :noquery t
+                  :name "museum-preview" :buffer (current-buffer) :noquery t
                   :connection-type 'pipe :coding 'utf-8-unix :sentinel #'ignore
-                  :command (list (or (bound-and-true-p org-museum-source-sync-python) "python")
-                                 "-X" "utf8" org-museum--preview-script)))
+                  :command (append (list (or (bound-and-true-p org-museum-source-sync-python) "python")
+                                         "-X" "utf8" org-museum--preview-script)
+                                   (when sql-p '("--sql")))))
            (deadline (+ 5 (float-time))) url)
       (unwind-protect
           (progn
@@ -347,8 +352,25 @@
 
 ;;;###autoload
 (defun org-museum-interactive-preview ()
-  "在浏览器预览当前表格实验，包含尚未保存的修改。"
+  "在浏览器预览当前 SQL 或表格实验，包括尚未保存的修改。"
   (interactive)
+  (let ((block (and (derived-mode-p 'org-mode) (org-museum-sql--at-point))))
+    (if (not block)
+        (org-museum--preview-current-table)
+      (let* ((options (org-museum-sql--read block))
+             (body (org-element-property :value block))
+             (case-fold-search t)
+             (payload (json-encode
+                       (list (cons 'sql (org-remove-indentation body))
+                             (cons 'language (downcase (org-element-property :language block)))
+                             (cons 'run (cdr (assoc ":run" options)))
+                             (cons 'dataset (cdr (assoc ":dataset" options)))
+                             (cons 'expected (cdr (assoc ":expect-error" options)))))))
+        (when (string-match-p "^[ \t]*#\\+begin_src\\(?:[ \t]\\|$\\)" body)
+          (user-error "检测到嵌套代码块，请先补齐 #+end_src"))
+        (browse-url (org-museum--serve-preview payload t))))))
+
+(defun org-museum--preview-current-table ()
   (unless (and (derived-mode-p 'org-mode)
                (not (org-in-block-p '("src" "example" "export" "comment"))))
     (user-error "请在 Org 正文中操作"))

@@ -904,6 +904,19 @@ def sql_context(source, archived):
     return ""
 
 
+def format_sql_batch(queries, engine: Path, timeout=90):
+    """Use the same pinned, token-preserving formatter for publishing and preview."""
+    proc = subprocess.run(
+        ["node", str(engine / "tools/format_sql.mjs")],
+        input=json.dumps(list(queries)).encode(), capture_output=True, timeout=timeout)
+    if proc.returncode:
+        raise Invalid("SQL formatter failed to start or finish")
+    result = json.loads(proc.stdout)
+    if not isinstance(result, list) or len(result) != len(queries) or not all(isinstance(q, str) for q in result):
+        raise Invalid("SQL formatter returned an invalid batch")
+    return dict(zip(queries, result))
+
+
 def format_article_sql(site: Path, engine: Path):
     """Format in one offline pass. No reader-side JS or database is required."""
     pages, queries = [], {}
@@ -915,15 +928,7 @@ def format_article_sql(site: Path, engine: Path):
                 queries[html.unescape(block[3])] = None
     if not queries:
         return
-    proc = subprocess.run(
-        ["node", str(engine / "tools/format_sql.mjs")],
-        input=json.dumps(list(queries)).encode(), capture_output=True, timeout=90)
-    if proc.returncode:
-        raise Invalid("SQL formatter failed to start or finish")
-    result = json.loads(proc.stdout)
-    if not isinstance(result, list) or len(result) != len(queries) or not all(isinstance(q, str) for q in result):
-        raise Invalid("SQL formatter returned an invalid batch")
-    formatted = dict(zip(queries, result))
+    formatted = format_sql_batch(queries, engine)
 
     def replace(match):
         source = html.unescape(match[3])

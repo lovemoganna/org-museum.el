@@ -69,6 +69,8 @@
           (delete-region (1- (point)) (+ (point) (nth 3 field))))
         (when value (insert " " key " " value))))))
 
+(autoload 'org-museum-interactive-preview "org-museum-interactive" nil t)
+
 ;;;###autoload
 (defun org-museum-sql ()
   "Manage the current SQL lesson.  This edits the header only."
@@ -84,8 +86,9 @@
            (expect (if expected "取消预期错误" "预期主键冲突"))
            (choice (completing-read
                     (format "SQL · %s · 数据 %s：" (if off "仅展示" "可运行") (or data "自动"))
-                    (list toggle "选择样例数据" expect "检查全文") nil t nil nil toggle)))
+                    (list toggle "预览当前 SQL" "选择样例数据" expect "检查全文") nil t nil nil toggle)))
       (cond
+       ((equal choice "预览当前 SQL") (org-museum-interactive-preview))
        ((equal choice "检查全文") (org-museum-sql-check))
        ((equal choice toggle)
         (org-museum-sql--set block ":run" (unless off "no"))
