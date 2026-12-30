@@ -2,7 +2,7 @@
   "name": "duck-ui",
   "private": true,
   "scripts": {
-    "build": "esbuild bootstrap.js --bundle --platform=browser --minify --outfile=../../resources/labs/duckdb.js && node -e \"require('fs').copyFileSync('node_modules/@duckdb/duckdb-wasm/dist/duckdb-mvp.wasm','../../resources/labs/duckdb-mvp.wasm')\"",
+    "build": "esbuild bootstrap.js --bundle --platform=browser --minify --outfile=../../resources/labs/duckdb.js && node -e \"for(const name of ['duckdb-mvp.wasm','duckdb-eh.wasm'])require('fs').copyFileSync('node_modules/@duckdb/duckdb-wasm/dist/'+name,'../../resources/labs/'+name)\"",
     "formatter": "esbuild formatter.js --bundle --format=esm --minify --outfile=../../resources/labs/formatter.js"
   },
   "dependencies": {

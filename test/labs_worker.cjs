@@ -29,8 +29,9 @@ global.fetch = async url => {
   if (String(url) === 'http://localhost/datasets.json') return new Response(JSON.stringify({
     fiat:{users:['uid BIGINT,user_name VARCHAR',[[1,'Alice'],[2,'Bob']]]}
   }));
-  assert.equal(url.url || String(url), 'http://localhost/duckdb-mvp.wasm');
-  return new Response(fs.readFileSync(path.join(root,'duckdb-mvp.wasm')),
+  const wasm = url.url || String(url);
+  assert.match(wasm,/^http:\/\/localhost\/duckdb-(mvp|eh)\.wasm$/);
+  return new Response(fs.readFileSync(path.join(root,new URL(wasm).pathname.slice(1))),
                       {headers:{'Content-Type':'application/wasm'}});
 };
 require(path.join(root, 'worker.js'));
@@ -68,6 +69,9 @@ async function testDeadlines() {
   try {
     const sql = 'SELECT id FROM orders';
     for (const [sample,flags] of [
+      ["CREATE MACRO demo_double(x) AS x*2; SELECT demo_double(3)",{eh:true}],
+      ["CREATE TABLE demo_t(id INTEGER PRIMARY KEY); INSERT INTO demo_t VALUES (1)",{eh:true}],
+      ["SELECT 'macro' -- primary key",{}],
       ["SELECT 'excel JSON' -- read_parquet current_date",{}],
       ["SELECT json_valid('bad')",{json:true}],
       ["SELECT current_date",{icu:true}],
@@ -213,6 +217,42 @@ async function testDeadlines() {
   assert.deepEqual((await inline("SELECT (TIMESTAMP '2026-10-01 09:00:00' AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'UTC'")).rows,[['2026-10-01T01:00:00.000']]);
   assert.deepEqual((await inline("SELECT (TIMESTAMP '2026-07-01 12:00:00' AT TIME ZONE 'America/New_York') AT TIME ZONE 'UTC', (TIMESTAMP '2026-01-01 12:00:00' AT TIME ZONE 'America/New_York') AT TIME ZONE 'UTC'")).rows,[['2026-07-01T16:00:00.000','2026-01-01T17:00:00.000']]);
   console.log('JSON, ICU, daylight saving and offline file checks passed');
+  const seq = await inline("CREATE SEQUENCE tmp_seq START 7; SELECT nextval('tmp_seq'); SELECT nextval('tmp_seq')");
+  assert.deepEqual(seq.results.slice(1).map(t=>t.rows), [[[7]],[[8]]]);
+  const stmt = "PREPARE q AS SELECT * FROM (VALUES (1,'Alice'),(2,'Bob')) t(id,name) WHERE id >= $1;";
+  const prep = await inline(stmt+"EXECUTE q(2); EXECUTE q(3); DEALLOCATE q;");
+  assert.deepEqual(prep.results[1].rows, [[2,'Bob']]);
+  assert.deepEqual(prep.results[2].rows, []);
+  for (const q of [
+    "CREATE SEQUENCE test START 1; SELECT nextval('test')",
+    "CREATE TEMP SEQUENCE tmp_other START 1; SELECT nextval('tmp_seq')",
+    "CREATE MACRO demo_employees(x) AS x*2; SELECT 1",
+    "CREATE MACRO demo_fn(x) AS x*2; DELETE FROM demo_fn",
+    "CREATE MACRO demo_bad(x) AS read_csv(x); SELECT 1",
+    "CREATE MACRO demo_t(d) AS TABLE SELECT * FROM read_csv('x') WHERE id=d; SELECT 1",
+    "PREPARE q AS SELECT * FROM read_csv('x') WHERE id >= $1; EXECUTE q(1)",
+    stmt+"EXECUTE q(1+2)",stmt+"DEALLOCATE q; EXECUTE q(1)","SELECT 1; EXECUTE q(1)"
+  ]) assert.ok((await inline(q)).error,q);
+  global.process = undefined;
+  try { await self.onmessage({data:{prepare:true,eh:true}}); }
+  finally { global.process = nodeProcess; }
+  assert.deepEqual(answer, {ready:true});
+  const scalar = await inline("CREATE MACRO demo_double(x) AS x*2; SELECT demo_double(3)");
+  assert.deepEqual(scalar.results[1].rows, [[6]]);
+  const tabular = await inline("CREATE TEMP MACRO get_dept(d) AS TABLE SELECT * FROM (VALUES ('Sales','Alice'),('Tech','Bob')) t(dept,name) WHERE dept=d; SELECT * FROM get_dept('Tech')");
+  assert.deepEqual(tabular.results[1].rows, [['Tech','Bob']]);
+  const example = (name,value) => 'CREATE TEMP TABLE '+name+'(id INTEGER PRIMARY KEY); INSERT INTO '+name+' VALUES (1); INSERT INTO '+name+' VALUES ('+value+');';
+  const expected = {expectError:'duplicate-key'};
+  const hit = await run(example('demo_hit',1),expected);
+  assert.equal(hit.expectedError.index,3);
+  assert.match(hit.expectedError.detail,/Duplicate key/);
+  const changed = await run(example('demo_changed',2),expected);
+  assert.equal(changed.expectedError,undefined);
+  assert.equal(changed.results.length,3);
+  assert.match((await inline(example('demo_plain',1))).error,/Duplicate key/);
+  const unrelated = await run(example('demo_other','NULL'),expected);
+  assert.ok(unrelated.error && !unrelated.expectedError);
+  console.log('native macros, sequence, prepared query, primary key and counterexamples passed');
   await testDeadlines();
   console.log('worker: initialization, separate load/execution deadlines and error lines passed');
 })().catch(error => {console.error(error);process.exitCode=1;});

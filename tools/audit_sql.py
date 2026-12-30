@@ -14,15 +14,17 @@ from museum_pipeline import SQL_BLOCK, SQL_EXTENSIONS, sample_database
 
 
 @contextmanager
-def local_wasm(path):
+def local_wasm(assets):
     # Avoid copying a large base64 payload over Playwright for each fresh worker.
-    wasm = path.read_bytes()
+    modules = {'/' + name: (assets / name).read_bytes()
+               for name in ('duckdb-mvp.wasm', 'duckdb-eh.wasm')}
 
     class WasmHandler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path != '/duckdb-mvp.wasm':
+            if self.path not in modules:
                 self.send_error(404)
                 return
+            wasm = modules[self.path]
             self.send_response(200)
             self.send_header('Content-Type', 'application/wasm')
             self.send_header('Content-Length', str(len(wasm)))
@@ -53,7 +55,9 @@ def audit(site, assets):
             group = binding[1] if binding else None
             samples.append(dict(dataset=group, page=page.relative_to(site).as_posix(), block=index,
                                 sql=html.unescape(block[3])))
-    with local_wasm(assets / 'duckdb-mvp.wasm') as origin, sync_playwright() as pw:
+            if 'data-museum-expect-error="duplicate-key"' in block[1]:
+                samples[-1]['expectError'] = 'duplicate-key'
+    with local_wasm(assets) as origin, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv('MUSEUM_TEST_CHROMIUM') or None)
         page = browser.new_page()
         files = {origin + name: assets / name for name in ('worker.js', 'duckdb.js', 'sql.js', *SQL_EXTENSIONS)}
@@ -65,7 +69,7 @@ def audit(site, assets):
                 path = assets / 'datasets.json'
                 route.fulfill(content_type='application/json', body=path.read_bytes() if path.exists()
                               else sample_database(assets.parents[1]))
-            elif url == origin + 'duckdb-mvp.wasm':
+            elif url in (origin + 'duckdb-mvp.wasm', origin + 'duckdb-eh.wasm'):
                 route.continue_()
             elif url in files:
                 route.fulfill(path=files[url])
@@ -86,7 +90,7 @@ def audit(site, assets):
           }
           const rows=[];
           let previous;
-          for (const {sql,dataset,index} of queries.sort((a,b)=>String(a.dataset).localeCompare(String(b.dataset)))) {
+          for (const {sql,dataset,index,expectError} of queries.sort((a,b)=>String(a.dataset).localeCompare(String(b.dataset)))) {
             const prepare = preparation(sql,null);
             const fresh = Object.keys(prepare).length > 1;
             if (fresh || previous !== dataset) { worker?.terminate(); worker=null; previous=dataset; }
@@ -96,8 +100,13 @@ def audit(site, assets):
               if (!reply.ready) throw Error(reply.error);
             }
             try {
-              const r=await ask({sql,data:dataset ? {museumDataset:dataset} : null},5000);
-              if (!r.error && r.results) {
+              const data = dataset || expectError ? {museumDataset:dataset,expectError} : null;
+              const r=await ask({sql,data},5000);
+              if (r.expectedError) {
+                rows[index] = {expectedError:r.expectedError};
+              } else if (expectError && !r.error) {
+                rows[index] = {error:'未触发预期错误'};
+              } else if (!r.error && r.results) {
                 rows[index] = {steps:r.results.map(s=>({label:s.label,count:s.rows?.length,columns:s.columns?.length}))};
               } else rows[index] = (r.error ? {error:r.error.split('\\n')[0],line:r.line} :
                         {count:r.rows.length,columns:r.columns.length});
@@ -122,4 +131,4 @@ if __name__ == '__main__':
     args = parser.parse_args()
     rows = audit(args.site, args.assets)
     args.output.write_text(json.dumps(rows,ensure_ascii=False,indent=2),'utf8')
-    print(len(rows),Counter(r.get('error','OK').split('：')[0][:45] for r in rows).most_common(15))
+    print(len(rows),Counter(r.get('error','EXPECTED' if 'expectedError' in r else 'OK').split('：')[0][:45] for r in rows).most_common(15))

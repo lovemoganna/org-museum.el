@@ -44,6 +44,20 @@ SELECT salary FROM demo_copy WHERE id = 1;
 - 仅支持白名单中的建表、查询、增删改、事务和部分教学语法。禁止挂载数据库、访问外部文件、安装扩展或修改数据库设置。既有交互实验的 SQL 输入仍限单条只读查询。
 - 先校验整段。校验失败时不执行任何语句。运行中遇错停止，保留先前结果。每次执行限时 5 秒，每个结果最多 150 行、16 列。手动停止或超时会销毁本次数据库。
 
+### 验证主键冲突
+
+将以下代码放进同一个 Org 块，点击「运行」。只有最后一次插入触发 DuckDB 主键重复错误时，结果才显示「符合预期」。
+
+~~~org
+#+begin_src sql :expect-error duplicate-key
+CREATE TABLE demo_ids (id INTEGER PRIMARY KEY);
+INSERT INTO demo_ids VALUES (1);
+INSERT INTO demo_ids VALUES (1);
+#+end_src
+~~~
+
+点击「编辑」，把最后一个 1 改为 2 再运行，会显示「未触发预期」。改为 NULL 则显示实际错误。普通 SQL 块无需填写预期，使用 `:run no` 可以关闭运行。
+
 ### 读取内存样例
 
 ```org

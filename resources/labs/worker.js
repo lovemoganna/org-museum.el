@@ -275,6 +275,55 @@ function statements(source) {
   return parts;
 }
 
+// Self-contained definitions share the lifetime of this worker only.
+// Never extend the global function vocabulary with user-generated identifiers.
+function definition(sql, state, group) {
+  const macro = /^create\s+(?:temp(?:orary)?\s+)?macro\s+(add_tax|bonus_calc|get_dept|filter_by_min_sal|(?:demo|tmp)_[a-z_]{1,32})\s*\(\s*([a-z]{1,8})\s*\)\s+as\s+([\s\S]+)$/i.exec(sql);
+  if (macro) {
+    const [,name,arg,body] = macro;
+    const parameter = arg.toLowerCase();
+    const table = /^table\s+(select\s+\*\s+from\s+\(\s*values\b[\s\S]+)$/i.exec(body);
+    if (table) {
+      if (!/^(d|ms|p|x|n)$/.test(parameter) ||
+          /\bwhere\s+(?:dept|salary|id)\s*(?:=|>=|<=|>|<)\s*([a-z]+)$/i.exec(table[1])?.[1].toLowerCase() !== parameter)
+        throw Error('表宏仅支持对 VALUES 样例按一个参数筛选。');
+      checked(table[1], true, group, new Set([parameter]));
+    } else {
+      const numeric = /^([a-z]+)\s*[*+/-]\s*\d{1,6}(?:\.\d{1,6})?$/i.exec(body);
+      if (!numeric || numeric[1].toLowerCase() !== parameter)
+        throw Error('标量宏仅支持一个参数和一个数字的四则运算。');
+    }
+    const key = name.toLowerCase();
+    if (state.names.has(key) || state.macros.has(key) || /^demo_(employees|events|dirty|salary_history|nested)$/.test(key))
+      throw Error('请为宏使用独立的名称。');
+    state.macros.add(key);
+    return {label:'CREATE MACRO',command:'CREATE TEMP MACRO ' + name + '(' + arg + ') AS ' + body};
+  }
+  const seq = /^create\s+(?:temp(?:orary)?\s+)?sequence\s+(id_seq|(?:demo|tmp)_[a-z_]{1,32})\s+start\s+(\d{1,8})$/i.exec(sql);
+  if (seq) {
+    state.sequences.add(seq[1].toLowerCase());
+    return {label:'CREATE SEQUENCE',command:'CREATE TEMP SEQUENCE ' + seq[1] + ' START ' + seq[2]};
+  }
+  const prepare = /^prepare\s+(q|stmt)\s+as\s+(select\b[^$]*\bwhere\s+(?:id|salary)\s*(?:>=|<=|=|>|<)\s*)\$1$/i.exec(sql);
+  if (prepare) {
+    const name = prepare[1].toLowerCase();
+    if (state.prepared.has(name)) throw Error('预编译语句已存在。');
+    checked(prepare[2] + '1', true, group, state.names);
+    state.prepared.add(name);
+    return {label:'PREPARE', command:'PREPARE ' + name + ' AS SELECT * FROM (' + prepare[2] + '$1) AS museum_result LIMIT 151'};
+  }
+  const execute = /^execute\s+(q|stmt)\s*\(\s*-?\d{1,8}\s*\)$/i.exec(sql);
+  const release = /^deallocate\s+(q|stmt)$/i.exec(sql);
+  if (execute || release) {
+    const name = (execute || release)[1].toLowerCase();
+    if (!state.prepared.has(name)) throw Error('请先在本段 PREPARE 对应的查询。');
+    if (execute) return {label:'EXECUTE', execute:sql};
+    state.prepared.delete(name);
+    return {label:'DEALLOCATE',command:sql};
+  }
+  throw Error('请使用单参数宏、START 序列或带一个整数参数的预编译示例。');
+}
+
 // Only objects declared earlier in this same block can be modified. No schema
 // paths, quoted identifiers, persistent objects, settings or external adapters.
 function scriptStep(part, state, group) {
@@ -282,18 +331,30 @@ function scriptStep(part, state, group) {
   const core = sql.replace(/'(?:''|[^'\r\n]){0,128}'/g, "'?'").toLowerCase();
   const verb = core.split(/\s+/)[0];
   if (/^(select|with|values|pivot|unpivot)\b/.test(core)) {
-    return {query:checked(sql, true, group, state.names), label:verb.toUpperCase()};
+    const names = new Set([...state.names, ...state.macros]);
+    if (/\bnextval\b/.test(core)) {
+      const masked = sql.replace(/'(?:''|[^'\r\n])*'/g, s => ' '.repeat(s.length));
+      for (const ref of masked.matchAll(/\bnextval\b/gi)) {
+        const call = /^nextval\s*\(\s*'([a-z_]+)'\s*\)/i.exec(sql.slice(ref.index));
+        if (!call || !state.sequences.has(call[1].toLowerCase()))
+          throw Error('NEXTVAL 只能引用本段创建的序列。');
+      }
+      names.add('nextval');
+    }
+    return {query:checked(sql, true, group, names), label:verb.toUpperCase()};
+  }
+  if (sql.length <= 3000 && /^(?:create\s+(?:temp(?:orary)?\s+)?(?:macro|sequence)|prepare|execute|deallocate)\b/.test(core)) {
+    if (state.transaction) throw Error('请在事务之外定义和调用教学对象。');
+    return definition(sql,state,group);
   }
   if (sql.length > 3000 || /[^\w\s.,:()=<>!+*/%'-]|--|\/\*|\d{100}/.test(core.replaceAll("'?'", ' ')) ||
       core.replaceAll("'?'", ' ').includes("'"))
     throw Error('脚本包含不支持的符号或过长的语句。');
-  if (/^create\s+(?:temp(?:orary)?\s+)?macro\b/.test(core))
-    throw Error('离线示例暂不支持创建宏。');
   const create = /^create\s+(?:temp(?:orary)?\s+)?(table|view)\s+([a-z_]\w*)\b/.exec(core);
   if (create) {
     const [,kind,name] = create;
     if (!/^(?:demo_[a-z_]{1,32}|t|v|tt|tv|tmp_[a-z_]{1,32})$/.test(name) ||
-        state.names.has(name) || /^demo_(employees|events|dirty|salary_history|nested)$/.test(name))
+        state.names.has(name) || state.macros.has(name) || /^demo_(employees|events|dirty|salary_history|nested)$/.test(name))
       throw Error('请为本段临时表或视图使用独立的 demo_ 或 tmp_ 名称。');
     const body = sql.slice(create[0].length).trim();
     const as = /^as\s+([\s\S]+)$/i.exec(body);
@@ -387,11 +448,15 @@ function scalar(value, type) {
 }
 
 let connection;
-self.onmessage = async ({data:{prepare,sql,data,parquet,excel,json,icu}}) => {
+self.onmessage = async ({data:{prepare,sql,data,parquet,excel,json,icu,eh}}) => {
   try {
     if (prepare) {
       importScripts('./duckdb.js');
-      connection = await self.startDuckDB(new URL('duckdb-mvp.wasm', self.location.href).href);
+      const useEH = eh === true && !parquet && !excel && !json && !icu;
+      if (useEH && typeof WebAssembly.Exception !== 'function')
+        throw Error('此示例需要支持 WebAssembly 异常处理的浏览器。');
+      const binary = useEH ? 'duckdb-eh.wasm' : 'duckdb-mvp.wasm';
+      connection = await self.startDuckDB(new URL(binary, self.location.href).href, useEH);
       connection.query('SET autoinstall_known_extensions=false');
       connection.query('SET autoload_known_extensions=false');
       if (excel === true || parquet === true || json === true || icu === true) {
@@ -411,10 +476,10 @@ self.onmessage = async ({data:{prepare,sql,data,parquet,excel,json,icu}}) => {
       return;
     }
     let group = data?.museumDataset;
-    const inline = data == null || !!group;
+    const inline = data == null || !!group || data?.expectError === 'duplicate-key';
     const parts = inline ? statements(sql) : [{sql,line:1,index:1}];
     const multiple = parts.length > 1;
-    const state = {names:new Set(), transaction:false, outputs:new Set()};
+    const state = {names:new Set(), macros:new Set(), sequences:new Set(), prepared:new Set(), transaction:false, outputs:new Set()};
     const hasFiles = inline && parts.some(p => /\b(?:read_csv|read_parquet|read_xlsx|read_json|copy|load)\b/i.test(p.sql.replace(/'(?:''|[^'])*'/g,'')));
     const plan = parts.map(part => {
       try {
@@ -444,9 +509,14 @@ self.onmessage = async ({data:{prepare,sql,data,parquet,excel,json,icu}}) => {
       try {
         if (step.path) runFile(step, files);
         if (command) connection.query(command);
-        const table = query ? readTable(query) : step.source ? {columns:['内存文件'],rows:[[step.path]]} : {};
+        const table = step.execute ? resultTable(connection.query(step.execute)) : query ? readTable(query) : step.source ? {columns:['内存文件'],rows:[[step.path]]} : {};
         results.push(multiple ? {index:i+1, line:parts[i].line, label, ...table} : table);
       } catch (e) {
+        if (data?.expectError === 'duplicate-key' && i === plan.length - 1 && label === 'INSERT' &&
+            /^Constraint Error: Duplicate key .+ violates primary key constraint\./.test(e.message)) {
+          self.postMessage({results, expectedError:{index:i+1, line:parts[i].line, detail:e.message}});
+          return;
+        }
         const failure = atStep(e, parts[i], multiple);
         if (results.length) failure.results = results;
         throw failure;
@@ -474,6 +544,10 @@ self.onmessage = async ({data:{prepare,sql,data,parquet,excel,json,icu}}) => {
 
 function readTable(query) {
   const result = connection.query('SELECT * FROM (' + query + ') AS museum_result LIMIT 151');
+  return resultTable(result);
+}
+
+function resultTable(result) {
   const fields = result.schema.fields;
   if (fields.length > 16) throw Error('请将结果限制在 16 列内。');
   if (result.numRows > 150) throw Error('结果超过 150 行，请添加 LIMIT。');

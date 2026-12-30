@@ -76,7 +76,7 @@ The validated, disposable note-assets directory contains no indexed pages."
                      '("sql" "duckdb")))
         output
       (let ((args (split-string (or (org-element-property :parameters block) "")))
-            dataset run)
+            dataset run expected-error)
         (while args
           (pcase (pop args)
             (":dataset"
@@ -84,17 +84,24 @@ The validated, disposable note-assets directory contains no indexed pages."
              (setq dataset (pop args))
              (unless (member dataset '("employees" "accounts" "fiat" "students" "customers" "orders"))
                (error "Unknown SQL :dataset %s" dataset)))
+            (":expect-error"
+             (when expected-error (error "Duplicate :expect-error"))
+             (setq expected-error (pop args))
+             (unless (equal expected-error "duplicate-key")
+               (error "Expected :expect-error duplicate-key")))
             (":run"
              (when run (error "Duplicate :run"))
              (setq run (pop args))
              (unless (member run '("yes" "no")) (error "Expected :run yes or no")))))
-        (if (or dataset (equal run "no"))
+        (if (or dataset expected-error (equal run "no"))
             (replace-regexp-in-string
              "<pre[^>]*>"
              (lambda (tag)
                (concat (substring tag 0 -1)
                        (if (equal run "no") " data-museum-run=\"no\">"
-                         (format " data-museum-dataset=\"%s\">" dataset))))
+                         (concat (when dataset (format " data-museum-dataset=\"%s\"" dataset))
+                                 (when expected-error " data-museum-expect-error=\"duplicate-key\"")
+                                 ">"))))
              output t t)
           output)))))
 

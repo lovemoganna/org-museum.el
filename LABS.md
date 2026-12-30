@@ -48,6 +48,9 @@ python -m http.server 19835 --bind 127.0.0.1 --directory ../lab-preview-v2
 - 每个叶子标题一条单行 MUSEUM_LAB JSON 声明。详见 [作者技能与协议](skills/interactive-knowledge-engineering/SKILL.md)。Python 发布器校验白名单、属性抽屉、类型、规模、预期行值和声明位置。保留原始隐私、链接、无 Babel 和产物校验。仅在指定标题的静态推演后插入转义数据及固定资源路径。普通页面不引用实验模块。不要手改生成 HTML。
 - resources/labs/runtime.js 纯计算并生成受信查询。ui.js 只创建 DOM、处理输入和反馈。按当前规则对比列名、行序和单元格。读者手改 SQL 后保留查询，可载入当前规则或重置。JS 失效时仍显示原文、静态推演和提示。
 - Org 的 SQL 和 DuckDB 源码块在「复制」右侧提供「运行」。点击后在代码下方显示结果，可停止或关闭。不会自动执行，不会写回源文件，也不连接 DuckDB Editor Pro 的工作区。每次运行只保留当前查询的临时数据，不能引用前一块创建的表。
+- 在同一代码块中定义和调用宏、序列与预编译查询。练习可用 `CREATE MACRO demo_tax(x) AS x * 1.1` 或 `CREATE SEQUENCE demo_seq START 1` 配合 `nextval('demo_seq')`。标量宏仅接受单参数和一个数字的四则运算，表宏限单参数筛选 VALUES 样例。预编译名限 q 或 stmt，SELECT 末尾按 id 或 salary 比较一个 $1 参数，使用 `EXECUTE q(2)` 传整数，可用 `DEALLOCATE q` 释放。
+- 主键冲突教学块可声明 `:expect-error duplicate-key`（见 README）。只匹配最后一条 INSERT 的主键重复错误，其他错误仍报告失败。优先遵守 `:run no`。
+- 不依赖扩展的宏和主键练习按需加载同版本的 duckdb-eh.wasm，需要浏览器支持 WebAssembly 异常处理。普通查询和签名扩展沿用 duckdb-mvp.wasm。每次运行只下载或复用一种模块。
 - 正文代码块支持最多 12 条受限语句，可在一次运行中查询和修改本段创建的临时表。实验编辑器接受单条 SELECT 和绑定的虚构表。禁用外部访问、扩展自动加载和安装，锁定配置。整段最多 12000 字符，每条最多 3000 字符，每个查询结果限 16 列、150 行。正文模块首次加载限时 12 秒，失败后换地址重试一次，限时 30 秒。引擎每次初始化限时 60 秒，失败重试一次。用户取消或 SQL 已发出时不重试，执行限时 5 秒。内存限制 96 MB 仅针对 DuckDB 管理的缓冲区。未做通用恶意 SQL 或浏览器漏洞审计。
 - 使用同源、按点击加载的 DuckDB-Wasm 1.32.0，首次获取 MVP 模块约 39.4 MB（未压缩）。依赖许可见 resources/labs/duckdb.LICENSE。SQLite 仅用于 Python 离线对照测试。运行 node test/labs_worker.cjs 测试随站发布的 WebAssembly。
 

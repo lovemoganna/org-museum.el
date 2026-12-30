@@ -1,19 +1,23 @@
 // A fresh worker owns one code block and one disposable database.
 export function preparation(sql, data) {
   const prepare = {prepare:true};
-  if (!data || data.museumDataset) {
+  if (!data || data.museumDataset || data.expectError) {
     const code = sql.replace(/'(?:''|[^'])*'|--[^\r\n]*/g, ' ');
     if (/\b(?:read_parquet|parquet)\b/i.test(code)) prepare.parquet = true;
     if (/\b(?:read_xlsx|xlsx|excel)\b/i.test(code)) prepare.excel = true;
     if (/\b(?:read_json|json(?:_\w+)?|from_json|to_json)\b/i.test(code)) prepare.json = true;
     if (/\b(?:icu|current_date|current_timestamp|now|timestamptz|timezone|to_timestamp|at\s+time\s+zone)\b/i.test(code)) prepare.icu = true;
+    // Only the exception-handling build preserves native binder/constraint
+    // errors. Extension binaries are pinned to the MVP build.
+    if (Object.keys(prepare).length === 1 && /\b(?:macro|primary\s+key)\b/i.test(code))
+      prepare.eh = true;
   }
   return prepare;
 }
 
 export async function execute(sql, data, onReady, signal, progress) {
   const prepare = preparation(sql, data);
-  const extensions = Object.keys(prepare).slice(1).map(k => k.toUpperCase());
+  const extensions = Object.keys(prepare).slice(1).filter(k => k !== 'eh').map(k => k.toUpperCase());
   const loading = '正在加载 DuckDB-Wasm' + (extensions.length ? '（' + extensions.join(' / ') + '）' : '') + '…';
   progress?.(loading);
   try {
@@ -29,7 +33,7 @@ export async function execute(sql, data, onReady, signal, progress) {
 function attempt(sql, data, onReady, signal, prepare) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
-    const worker = new Worker(new URL('./worker.js?duckdb=3', import.meta.url));
+    const worker = new Worker(new URL('./worker.js?duckdb=4', import.meta.url));
     let running = false, done = false;
     let timer = setTimeout(() => finish({error:'DuckDB-Wasm 加载超过 60 秒，请检查网络后重试。'}), 60000);
     function cancel() { finish({error:'已停止运行'}); }

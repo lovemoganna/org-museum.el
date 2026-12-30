@@ -8,7 +8,7 @@
   // Shared controls for article and dynamically inserted related-reading code.
   // Resolve from the theme script, including on nested and archived articles.
   var sqlModule = document.currentScript && document.currentScript.src
-    ? new URL('labs/sql.js?v=3', document.currentScript.src).href : null;
+    ? new URL('labs/sql.js?v=4', document.currentScript.src).href : null;
   var readySql, importSequence = 0;
   async function loadSql(signal, status) {
     if (readySql) return readySql;
@@ -208,11 +208,26 @@
       try {
         var module = await loadSql(controller.signal, status);
         var group = pre.dataset.museumDataset;
-        var result = await module.execute(currentSql(), group ? {museumDataset:group} : null, function () {
+        var expected = pre.dataset.museumExpectError === 'duplicate-key';
+        var options = group || expected ? {museumDataset:group, expectError:pre.dataset.museumExpectError} : null;
+        var result = await module.execute(currentSql(), options, function () {
           status.textContent = 'DuckDB-Wasm 正在执行…';
         }, controller.signal, function (message) { status.textContent = message; });
         var steps = result.results || [result];
         showSteps(steps, !!result.results);
+        if (result.expectedError) {
+          var hit = result.expectedError;
+          status.textContent = '符合预期 · 第 ' + hit.index + ' 条触发主键冲突';
+          var detail = document.createElement('div');
+          detail.className = 'museum-query-step';
+          detail.textContent = '第 ' + hit.line + ' 行 · ' + hit.detail;
+          panel.append(detail);
+          return;
+        }
+        if (expected) {
+          status.textContent = '执行成功 · 未触发预期的主键冲突';
+          return;
+        }
         status.textContent = 'DuckDB-Wasm · ' +
           (result.results ? steps.length + ' 条语句 · 数据不保存' : result.rows.length + ' 行') +
           (group ? ' · 示例数据 ' + group : '') + (result.fileMode ? ' · ' + result.fileMode : '');

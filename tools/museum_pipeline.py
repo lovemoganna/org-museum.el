@@ -340,7 +340,7 @@ def parse_lab(value):
 
 SQL_EXTENSIONS = tuple(f"extensions/v1.4.3/wasm_mvp/{name}.duckdb_extension.wasm"
                        for name in ("parquet", "excel", "json", "icu"))
-SQL_RUNTIME = (*SQL_EXTENSIONS, "formatter.js", "formatter.LICENSE", "sql.js", "worker.js", "duckdb.js", "duckdb-mvp.wasm", "duckdb.LICENSE")
+SQL_RUNTIME = (*SQL_EXTENSIONS, "formatter.js", "formatter.LICENSE", "sql.js", "worker.js", "duckdb.js", "duckdb-mvp.wasm", "duckdb-eh.wasm", "duckdb.LICENSE")
 
 
 def audited_duckdb_patterns(relative, text):
@@ -348,7 +348,7 @@ def audited_duckdb_patterns(relative, text):
     # Account only for the reviewed literals in the exact pinned browser bundle.
     if (relative == "resources/labs/duckdb.js" and
             hashlib.sha256(text.encode("utf8")).hexdigest() ==
-            "ef3ad064b847a7697edd22f572aa1aff24116e9bf87aa2156d923d5a369acaaa"):
+            "94c4733ff27951c646d9e5f9fc20b57521d97637747e2d6fbd5b5ec6349b75c6"):
         return (" ".join([chr(92) * 2 + token + chr(92)
                           for token in ["d"] * 14 + [".M", ".m"] * 4]))
     return ""
