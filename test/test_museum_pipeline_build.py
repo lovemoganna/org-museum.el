@@ -1,5 +1,6 @@
 """Run with MUSEUM_TEST_LEGACY pointing to a real legacy org-notes checkout."""
 import hashlib
+import html
 import re
 import importlib.util
 import json
@@ -8,6 +9,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from urllib.parse import unquote
 from unittest.mock import patch
 
 ENGINE = Path(__file__).parents[1]
@@ -86,6 +88,29 @@ class LegacyAssets(unittest.TestCase):
             self.assertEqual((output / "assets/legacy.png").read_bytes(),
                              (root / "assets/legacy.png").read_bytes())
 
+def verify_sql_page(test, shell, exported, page):
+    """Compare the final page with the checked shell after the SQL pass."""
+    if shell == exported:
+        return
+    src = shell.decode().replace("\r\n", "\n")
+    out = exported.decode()
+    before = list(m.SQL_BLOCK.finditer(src))
+    after = list(m.SQL_BLOCK.finditer(out))
+    test.assertTrue(before, str(page))
+    test.assertEqual(len(before), len(after), str(page))
+    test.assertEqual(m.SQL_BLOCK.sub("", src), m.SQL_BLOCK.sub("", out), str(page))
+    queries = [html.unescape(block[3]) for block in before]
+    formatted = m.format_sql_batch(queries, ENGINE)
+    for old, new, query in zip(before, after, queries):
+        test.assertEqual(old[2], new[2])
+        test.assertEqual(old[4], new[4])
+        test.assertTrue(new[1].startswith(old[1][:-1]))
+        extra = new[1][len(old[1]) - 1:-1]
+        test.assertRegex(extra, r'^(?: data-museum-(?:run|dataset|context|short)="[^"<>]*")*$')
+        expected = old[3] if query == formatted[query] else html.escape(formatted[query], quote=False)
+        test.assertEqual(expected, new[3], str(page))
+
+
 @unittest.skipUnless(os.getenv("MUSEUM_TEST_LEGACY"), "real legacy checkout required")
 class BatchBuild(unittest.TestCase):
     def test_real_merge_attachments_chinese_and_no_babel(self):
@@ -119,6 +144,7 @@ class BatchBuild(unittest.TestCase):
                 asset.write_text("id,value\n1,2\n", encoding="utf-8")
                 output = Path(temporary) / "site"
                 refresh = m.refresh_legacy_shells
+                shells = {}
 
                 def verify_before_refresh(site, preserved):
                     # The publisher must preserve all archived bytes before the
@@ -126,6 +152,7 @@ class BatchBuild(unittest.TestCase):
                     for old in (root / "pages").rglob("*.html"):
                         self.assertEqual(old.read_bytes(), (site / old.relative_to(root)).read_bytes())
                     refresh(site, preserved)
+                    shells.update({rel: (site / rel).read_bytes() for rel in preserved})
 
                 with patch.object(m, "refresh_legacy_shells", side_effect=verify_before_refresh) as migrate:
                     receipt = m.build(root, ENGINE, output, os.getenv("MUSEUM_TEST_EMACS", "emacs"))
@@ -138,9 +165,13 @@ class BatchBuild(unittest.TestCase):
                 self.assertIn(record["sourceUrl"], page.read_text(encoding="utf-8"))
                 self.assertIn("note-e2e12345", (output / "resources/org-museum-related-data.js").read_text(encoding="utf-8"))
                 self.assertGreater(receipt["legacyPages"], 0)
+                blocked = {path.resolve() for path in (root / "pages").rglob("*.html")
+                           if b'name="org-museum-privacy-placeholder"' in path.read_bytes()[:1024]}
                 for old in (root / "pages").rglob("*.html"):
                     original = old.read_bytes()
-                    exported = (output / old.relative_to(root)).read_bytes()
+                    rel = old.relative_to(root)
+                    exported = shells[rel.as_posix()]
+                    verify_sql_page(self, exported, (output / rel).read_bytes(), rel)
                     if original == exported:
                         continue
                     self.assertNotIn(b'org-museum-privacy-placeholder', original[:1024])
@@ -149,6 +180,18 @@ class BatchBuild(unittest.TestCase):
                     head, marker, rest = original.partition(layout)
                     self.assertTrue(marker)
                     body, aside, tail = rest.partition(sidebar)
+                    # Only whole navigation entries targeting actual privacy
+                    # placeholders may disappear. Keep all other bytes intact.
+                    if aside:
+                        nav, close, scripts = tail.partition(b"</aside>")
+                        entries = nav.split(b"\n")
+                        for i, entry in enumerate(entries):
+                            link = re.fullmatch(
+                                rb'(?:<li>)?<a (?:class="sidebar-starter-pill" )?href="([^"]+)">(?:<span>[^<>]*</span>)?[^<>]*</a>(?:</li>)?',
+                                entry.strip())
+                            if link and (old.parent / unquote(link[1].decode())).resolve() in blocked:
+                                entries[i] = b""
+                        tail = b"\n".join(entries) + close + scripts
                     for old_text, new_text in (
                         ('segment-btn is-active" data-reading-width="1320" aria-pressed="true"',
                          'segment-btn" data-reading-width="1320" aria-pressed="false"'),
