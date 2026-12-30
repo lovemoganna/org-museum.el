@@ -130,7 +130,7 @@
                         (user-error "%s。请在笔记中运行 M-x org-museum-sql-check" detail)
                       (push detail warnings))))))))))
     (if (zerop total) ""
-      (concat (format "SQL %d 块，其中 %d 块仅展示。 " total disabled)
+      (concat (format "SQL %d 块，其中 %d 块仅展示。确认后先在本机试运行新增或修改的网页 SQL，失败不推送。 " total disabled)
               (when warnings (format "\n%s\n" (string-join (nreverse warnings) "\n")))))))
 
 (defun org-museum-source-sync--submit ()
@@ -156,14 +156,18 @@
         (setq org-museum-source-sync--process
               (make-process
                :name "museum-publish" :buffer buffer :connection-type 'pipe
-               :coding 'utf-8-unix :command (org-museum-source-sync--command "sync" "--selection" "-")
+               :coding 'utf-8-unix :command (org-museum-source-sync--command
+                                           "sync" "--selection" "-" "--check-sql" "--emacs"
+                                           (expand-file-name (if (eq system-type 'windows-nt) "emacs.exe" invocation-name)
+                                                             invocation-directory))
                :sentinel
                (lambda (proc _)
                  (when (memq (process-status proc) '(exit signal))
                    (unwind-protect
                        (let ((result (with-current-buffer buffer (org-museum-source-sync--read))))
                          (if (zerop (process-exit-status proc))
-                             (message "已推送 %s，等待 Actions 部署核验" (alist-get 'commit result))
+                             (message "已验证 %d 个变动的 SQL 块，已推送 %s，等待 Actions 核验"
+                                      (or (alist-get 'sqlChecked result) 0) (alist-get 'commit result))
                            (message "请重新检查发布范围：%s" (alist-get 'error result))))
                      (kill-buffer buffer))))))
         (process-send-string org-museum-source-sync--process payload)

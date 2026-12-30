@@ -1259,6 +1259,82 @@ def reviewed_files(root, base, selection):
         result[name] = available[name]
     return result
 
+def changed_sql(notes, emacs):
+    """Compare old/new runnable blocks per file, independent of line moves."""
+    if not notes:
+        return []
+    engine = Path(__file__).resolve().parents[1]
+    def published(text):
+        if metadata(text).get("WIKI_STATUS", "").strip().lower() == "draft":
+            return ""
+        return text.replace("\r\n", "\n")
+
+    payload = [published(text) for _, old, new in notes for text in (old, new)]
+    proc = subprocess.run([emacs, "-Q", "--batch", "-L", str(engine), "-l", "org-museum-sql",
+                           "-f", "org-museum-sql-batch-blocks"],
+                          input=json.dumps(payload).encode() + b"\n", capture_output=True, timeout=90)
+    if proc.returncode:
+        raise Invalid("无法解析 SQL 块，请检查 Emacs 和源块参数")
+    try:
+        parsed = json.loads(proc.stdout)
+    except ValueError:
+        raise Invalid("未收到有效的 Emacs SQL 检查结果") from None
+    if len(parsed) != len(payload):
+        raise Invalid("SQL 检查返回的笔记数量不一致")
+
+    def key(block):
+        return block["sql"].strip(), block["dataset"], block["expectError"]
+
+    changed = []
+    for i, (name, _, _) in enumerate(notes):
+        before, after = parsed[2*i:2*i+2]
+        if after["problem"]:
+            raise Invalid(f"{name}:{after['problem']}")
+        seen = Counter(key(b) for b in before["blocks"])
+        for block in after["blocks"]:
+            signature = key(block)
+            if seen[signature]:
+                seen[signature] -= 1
+                continue
+            changed.append(dict(block, page=name, sql=signature[0],
+                                dataset=block["dataset"] or sql_dataset(signature[0])))
+    return changed
+
+
+def check_sql_changes(root, selection, emacs):
+    """Check only the reviewed bytes. The sync path independently rechecks the digests."""
+    root = root.resolve()
+    base = git(root, "rev-parse", "HEAD")
+    files = reviewed_files(root, base, selection)
+    notes = []
+    for name, content in files.items():
+        if not (name.startswith("notes/") and name.endswith(".org") and content):
+            continue
+        new = content.decode("utf-8-sig")
+        if not re.search(r"(?im)^[ \t]*#\+begin_src[ \t]+(?:sql|duckdb)\b", new):
+            continue
+        old = (blob(root, base, name) or b"").decode("utf-8-sig")
+        notes.append((name, old, new))
+    samples = changed_sql(notes, emacs)
+    if not samples:
+        return 0
+    engine = Path(__file__).resolve().parents[1]
+    formatted = format_sql_batch(dict.fromkeys(b["sql"] for b in samples), engine)
+    for block in samples:
+        block["sql"] = formatted[block["sql"]]
+    try:
+        from audit_sql import execute_samples
+        rows = execute_samples(samples, engine / "resources/labs", isolated=True)
+    except Exception:
+        raise Invalid("本地 SQL 验证未完成，请检查 Playwright、Chromium 和 DuckDB-Wasm 资源") from None
+    for row in rows:
+        if "error" in row:
+            where = f"{row['page']}:{row['sourceLine']}"
+            detail = row["error"][:180]
+            raise Invalid(f"{where} 网页 SQL 运行失败：{detail}。请预览此块或设为 :run no")
+    return len(rows)
+
+
 def sync(root: Path, selection=None):
     with sync_lock(root.resolve()):
         return sync_locked(root, selection)
@@ -1359,6 +1435,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=["validate", "build", "check", "review", "sync", "verify"])
     parser.add_argument("--file", action="append")
+    parser.add_argument("--check-sql", action="store_true", help="verify changed SQL before sync")
     parser.add_argument("--selection", help="reviewed JSON manifest, or - for stdin")
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--engine", type=Path)
@@ -1387,7 +1464,11 @@ def main():
                 raise Invalid("review: invalid manifest") from error
             if not isinstance(selection, dict):
                 raise Invalid("review: invalid manifest")
+            if args.check_sql:
+                count = check_sql_changes(args.root, selection, args.emacs)
             result = sync(args.root, selection)
+            if args.check_sql:
+                result["sqlChecked"] = count
         elif args.command == "verify":
             if not args.commit:
                 parser.error("verify requires --commit")

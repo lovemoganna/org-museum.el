@@ -57,6 +57,10 @@ def audit(site, assets):
                                 sql=html.unescape(block[3])))
             if 'data-museum-expect-error="duplicate-key"' in block[1]:
                 samples[-1]['expectError'] = 'duplicate-key'
+    return execute_samples(samples, assets)
+
+
+def execute_samples(samples, assets, *, isolated=False):
     with local_wasm(assets) as origin, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv('MUSEUM_TEST_CHROMIUM') or None)
         page = browser.new_page()
@@ -77,7 +81,7 @@ def audit(site, assets):
                 route.abort()
         page.route('**/*', intercept)
         page.goto(origin)
-        results = page.evaluate("""async queries => {
+        results = page.evaluate("""async ([queries,isolated]) => {
           const {preparation} = await import('/sql.js');
           let worker;
           function ask(payload, ms) {
@@ -92,7 +96,7 @@ def audit(site, assets):
           let previous;
           for (const {sql,dataset,index,expectError} of queries.sort((a,b)=>String(a.dataset).localeCompare(String(b.dataset)))) {
             const prepare = preparation(sql,null);
-            const fresh = Object.keys(prepare).length > 1;
+            const fresh = isolated || Object.keys(prepare).length > 1;
             if (fresh || previous !== dataset) { worker?.terminate(); worker=null; previous=dataset; }
             if(!worker) {
               worker=new Worker('/worker.js');
@@ -118,7 +122,7 @@ def audit(site, assets):
           }
           worker?.terminate();
           return rows;
-        }""", [dict(index=i, **item) for i,item in enumerate(samples)])
+        }""", [[dict(index=i, **item) for i,item in enumerate(samples)], isolated])
         browser.close()
     return [dict(**s, **r) for s,r in zip(samples,results,strict=True)]
 

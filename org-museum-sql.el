@@ -1,6 +1,7 @@
 ;;; org-museum-sql.el --- SQL lesson controls without evaluation -*- lexical-binding: t; -*-
 (require 'org)
 (require 'org-element)
+(require 'json)
 (require 'ob-core)
 (require 'cl-lib)
 (require 'subr-x)
@@ -102,7 +103,7 @@
           (org-museum-sql--set block ":dataset" (unless (equal name "自动") name))
           (message "样例数据：%s%s" name (if off "，当前仍仅展示" ""))))))))
 
-(defun org-museum-sql--scan ()
+(defun org-museum-sql--scan (&optional collect)
   "Return (TOTAL DISABLED ISSUES).  Each issue has line, severity and advice."
   (save-excursion
     (save-restriction
@@ -124,6 +125,8 @@
                   (condition-case err
                       (let ((options (org-museum-sql--read block))
                             (sql (org-element-property :value block)))
+                        (when (and collect (not (equal (cdr (assoc ":run" options)) "no")))
+                          (funcall collect line (org-remove-indentation sql) options))
                         (cond
                          ((equal (cdr (assoc ":run" options)) "no") (cl-incf disabled))
                          ((string-match-p "\\`[ \t\r\n]*\\(?:--[^\n]*\n[ \t\r\n]*\\)*\\(?:attach\\|install\\|set\\)[ \t\r\n]+" sql)
@@ -149,6 +152,31 @@
           (message "SQL 第 %d 行：%s（共 %d 项）" (car issue) (nth 2 issue) (length issues)))
       (message "SQL 静态检查通过，%d 块，%d 块仅展示。未执行 SQL" total disabled))
     issues))
+
+(defun org-museum-sql-batch-blocks ()
+  "Read JSON-encoded note strings from stdin without visiting files or executing Babel."
+  (unless noninteractive (user-error "仅供发布前检查"))
+  (let ((coding-system-for-write 'utf-8-unix)
+        (notes (json-parse-string (read-string "") :array-type 'list)))
+    (princ
+     (json-encode
+      (vconcat
+       (mapcar
+        (lambda (text)
+          (with-temp-buffer
+            (delay-mode-hooks (org-mode))
+            (insert text)
+            (let (blocks report)
+              (setq report
+                    (org-museum-sql--scan
+                     (lambda (line body options)
+                       (push (list (cons 'sourceLine line) (cons 'sql body)
+                                   (cons 'dataset (cdr (assoc ":dataset" options)))
+                                   (cons 'expectError (cdr (assoc ":expect-error" options)))) blocks))))
+              (let ((issue (cl-find 'error (nth 2 report) :key #'cadr)))
+                (list (cons 'blocks (vconcat (nreverse blocks)))
+                      (cons 'problem (when issue (format "%d %s" (car issue) (nth 2 issue)))))))))
+        notes))))))
 
 (provide 'org-museum-sql)
 ;;; org-museum-sql.el ends here
