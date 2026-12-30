@@ -166,9 +166,20 @@ def validate_general(lab):
         lab_require(lab.keys() == {"v", "kind", "unit", "question", "data"})
     else:
         lab_require(lab.keys() == {"v", "kind", "unit", "question", "data", "expected"})
-    kind, data = lab["kind"], lab["data"]
+    data = lab["data"]
     lab_require(type(data) is dict and type(lab["unit"]) is str
                 and re.fullmatch("[A-Za-z][A-Za-z0-9-]{0,63}", lab["unit"]))
+
+    expected = general_result(lab)
+    if "expected" not in lab:
+        return {**lab, "expected": expected}
+    lab_require(json.dumps(expected) == json.dumps(lab["expected"]))
+    return lab
+
+
+def general_result(lab):
+    """Compute from validated inputs without accepting a supplied expectation."""
+    kind, data = lab["kind"], lab["data"]
 
     def label(value):
         lab_require(type(value) is str and value.strip() and value == " ".join(value.split()) and len(value) <= 100
@@ -271,12 +282,9 @@ def validate_general(lab):
         label(data["condition"])
         lab_require(quantity(data["answer"]) < len(options))
         expected = options[data["answer"]]
-        if "expected" not in lab:
-            return {**lab, "expected": expected}
     else:
         raise Invalid("org: unsupported lab kind")
-    lab_require(json.dumps(expected) == json.dumps(lab["expected"]))
-    return lab
+    return expected
 
 
 def compact_decision(lab):
@@ -664,6 +672,7 @@ def interactive_table(lines, index, value, unit):
 def metadata(text: str):
     headers = {}
     anchor = drawer = None
+    custom_lines = {}
     blocks = []
     lines = text.splitlines()
     for index, line in enumerate(lines):
@@ -698,6 +707,7 @@ def metadata(text: str):
                 custom = re.fullmatch(r"\s*:CUSTOM_ID:\s*(\S+)\s*", line, re.I)
                 if custom:
                     anchor = custom[1]
+                    custom_lines.setdefault(anchor, []).append(index + 1)
                 elif not re.match(r"\s*:[\w-]+:", line):
                     anchor = drawer = None
         active_line = line
@@ -720,20 +730,31 @@ def metadata(text: str):
                 prefix = f"table-{operation}-"
                 unit = prefix + str(1 + sum(k.startswith(prefix) for k in tables))
                 labs = headers.setdefault("_labs", [])
-                lab_require(all(lab_anchor(x) != unit for x in labs))
+                if any(lab_anchor(x) == unit for x in labs):
+                    raise Invalid(f"第 {index+1} 行：表格实验 ID 重复")
                 lab, marker = interactive_table(lines, index, value, unit)
                 labs.append(lab)
                 tables[unit] = marker
                 continue
             if key == "MUSEUM_LAB":
-                lab = parse_lab(value)
+                try:
+                    lab = parse_lab(value)
+                except (ValueError, TypeError, KeyError, IndexError) as exc:
+                    raise Invalid(f"第 {index+1} 行：请核对实验数据和预期结果 ({exc})") from exc
                 labs = headers.setdefault("_labs", [])
-                lab_require(drawer is None and anchor == lab_anchor(lab) and all(lab_anchor(l) != anchor for l in labs))
+                if drawer is not None or anchor != lab_anchor(lab):
+                    raise Invalid(f"第 {index+1} 行：实验与标题 CUSTOM_ID 不匹配，请检查属性抽屉位置")
+                if any(lab_anchor(l) == anchor for l in labs):
+                    raise Invalid(f"第 {index+1} 行：实验 ID 重复")
                 labs.append(lab)
                 continue
             headers[key] = value
     if blocks:
         raise Invalid("org: unterminated block")
+    for lab in headers.get("_labs", []):
+        locations = custom_lines.get(lab_anchor(lab), [])
+        if len(locations) > 1:
+            raise Invalid(f"第 {locations[1]} 行：实验 CUSTOM_ID 与第 {locations[0]} 行重复")
     return headers
 
 def prose(text):

@@ -1,6 +1,7 @@
 ;;; org-museum-interactive.el --- Explicit inline table experiments -*- lexical-binding: t; -*-
 (require 'org)
 (require 'org-table)
+(require 'org-id)
 (require 'json)
 (require 'org-museum-sql)
 (require 'subr-x)
@@ -471,12 +472,170 @@
   (interactive)
   (org-museum-interactive "average"))
 
+(defconst org-museum--lab-choices
+  '(("加权均值与阈值" . "variable") ("共享设备" . "shared")
+    ("余额核对" . "balance") ("对象关系" . "relation")
+    ("过程推演" . "process") ("决策与反例" . "decision")
+    ("均值与空值" . "average") ("窗口排名 · sql-win-009" . "rank")
+    ("连接对比 · sql-join-002" . "join") ("同币种均值 · m03" . "mean")))
+
+(defun org-museum--author (args &optional locate)
+  "Consult the local publisher over stdin without saving the note."
+  (let* ((request (json-encode args))
+         (default-directory (file-name-directory org-museum--preview-script))
+         (coding-system-for-read 'utf-8-unix)
+         (coding-system-for-write 'utf-8-unix)
+         (reply
+          (with-temp-buffer
+            (insert request)
+            (unless (zerop (call-process-region
+                            (point-min) (point-max)
+                            (or (bound-and-true-p org-museum-source-sync-python) "python")
+                            t t nil "-X" "utf8" (expand-file-name "lab_author.py")))
+              (user-error "无法调用实验校验器，请检查 Python 环境"))
+            (json-parse-string (buffer-string) :object-type 'alist :null-object nil))))
+    (when-let* ((err (alist-get 'error reply)))
+      (when (and locate (alist-get 'line reply))
+        (widen)
+        (goto-char (point-min))
+        (forward-line (1- (alist-get 'line reply)))
+        (when (derived-mode-p 'org-mode) (org-show-context)))
+      (user-error "%s" err))
+    reply))
+
+(defun org-museum--validate-note (&optional locate value)
+  (let ((source (save-restriction (widen) (buffer-substring-no-properties (point-min) (point-max)))))
+    (alist-get 'count (org-museum--author (list (cons 'source source) (cons 'value value)) locate))))
+
+(defun org-museum--check-labs ()
+  (let ((count (org-museum--validate-note t)))
+    (unless (org-museum-sql-check)
+      (message "整篇检查通过，%d 个实验（含表格），SQL 仅静态检查" count))))
+
+(defvar-local org-museum--lab-draft nil)
+
+(define-derived-mode org-museum-lab-mode text-mode "实验"
+  "修改冒号后的内容，复制一行可添加数据。"
+  (auto-fill-mode -1)
+  (setq-local header-line-format " C-c C-c  校验并写回笔记     C-c C-k  取消     复制行可添加数据，列用 | 分隔"))
+
+(defun org-museum--finish-lab ()
+  (interactive)
+  (cl-destructuring-bind (source tick pos edit kind anchor) org-museum--lab-draft
+    (let* ((draft (current-buffer))
+           (value (alist-get 'value (org-museum--author
+                                     (list (cons 'kind kind) (cons 'anchor anchor)
+                                           (cons 'form (buffer-substring-no-properties
+                                                        (point-min) (point-max)))) t))))
+      (unless (buffer-live-p source) (user-error "原笔记已关闭，表单仍保留"))
+      (with-current-buffer source
+        (unless (and (derived-mode-p 'org-mode) (= tick (buffer-chars-modified-tick)))
+          (user-error "原笔记已修改，请重新打开实验。表单仍保留"))
+        (save-restriction
+          (widen)
+          (goto-char pos)
+          (unless (and (bolp)
+                       (if edit
+                           (equal edit (org-element-property :value (org-element-at-point)))
+                         (looking-at-p "^[ \t]*$")))
+            (user-error "目标行不完整，已取消写回"))
+          (let ((before (buffer-substring-no-properties (point-min) (point-max))))
+            (condition-case err
+                (atomic-change-group
+                  (let ((target (copy-marker pos t)))
+                    (unless (org-entry-get nil "CUSTOM_ID")
+                      (org-entry-put nil "CUSTOM_ID" anchor))
+                    (goto-char target)
+                    (set-marker target nil))
+                  (unless (or edit (looking-at-p "^[ \t]*$"))
+                    (user-error "插入点发生变化，已取消写回"))
+                  (delete-region (line-beginning-position) (line-end-position))
+                  (insert "#+MUSEUM_LAB: " value)
+                  (unless edit (save-excursion (insert "\n")))
+                  (org-museum--validate-note nil value))
+              (error
+               ;; Atomic rollback advances the modification tick even when the text is identical.
+               (when (equal before (buffer-substring-no-properties (point-min) (point-max)))
+                 (let ((restored (buffer-chars-modified-tick)))
+                   (with-current-buffer draft (setf (nth 1 org-museum--lab-draft) restored))))
+               (signal (car err) (cdr err)))))))
+      (kill-buffer draft)
+      (pop-to-buffer source)
+      (message "实验已写回，笔记未保存。M-x org-museum-interactive-preview 可预览"))))
+
+(define-key org-museum-lab-mode-map (kbd "C-c C-c") #'org-museum--finish-lab)
+(define-key org-museum-lab-mode-map (kbd "C-c C-k") #'kill-current-buffer)
+
+(defun org-museum--open-lab (kind &optional value)
+  (when (org-before-first-heading-p) (user-error "请先在笔记中创建标题"))
+  (let* ((source (current-buffer))
+         (pos (line-beginning-position))
+         (tick (buffer-chars-modified-tick))
+         (existing (org-entry-get nil "CUSTOM_ID"))
+         (reply (org-museum--author (list (cons 'kind kind) (cons 'value value))))
+         (fixed (alist-get 'anchor reply))
+         (anchor (or existing fixed (concat "lab-" (substring (replace-regexp-in-string "-" "" (org-id-uuid)) 0 12))))
+         (type (alist-get 'kind reply)))
+    (when (and existing fixed (not (equal fixed existing)))
+      (user-error "该实验需要 CUSTOM_ID 为 %s，已保留原 ID" fixed))
+    (unless (string-match-p "^[A-Za-z][A-Za-z0-9-]\\{0,63\\}$" anchor)
+      (user-error "当前 CUSTOM_ID 不符合实验规则，请使用独立子标题"))
+    (save-excursion
+      (org-back-to-heading t)
+      (let ((end (save-excursion (outline-next-heading) (point)))
+            (case-fold-search t))
+        (while (re-search-forward "^[ \t]*#\\+MUSEUM_LAB:" end t)
+          (when (and (/= pos (line-beginning-position))
+                     (eq (org-element-type (org-element-at-point)) 'keyword))
+            (user-error "本节已有实验，请在原声明行编辑或新建子标题")))))
+    (pop-to-buffer (generate-new-buffer (format "*实验 · %s*" (car (rassoc type org-museum--lab-choices)))))
+    (org-museum-lab-mode)
+    (setq org-museum--lab-draft (list source tick pos value type anchor))
+    (insert (alist-get 'form reply))
+    (goto-char (point-min))
+    (search-forward "：" nil t)
+    (set-buffer-modified-p nil)
+    (message "标题 ID 为 %s。%s" anchor
+             (pcase type
+               ("decision" "答案从 1 开始。可追加反例事实、反例答案序号、反例证据缺口。")
+               ("rank" "规则 ASC 或 DESC") ("join" "规则 LEFT 或 INNER")
+               ("mean" "币种 USDT 或 USDC，规则 GT")
+               (_ "修改示例后按 C-c C-c 写回，C-c C-k 取消")))))
+
+(defun org-museum--manage-lab ()
+  (pcase (completing-read "当前实验：" '("预览当前实验" "编辑实验" "检查整篇" "移除实验")
+                          nil t nil nil "预览当前实验")
+    ("预览当前实验" (org-museum-interactive-preview))
+    ("编辑实验" (org-museum--open-lab nil (org-element-property :value (org-element-at-point))))
+    ("检查整篇" (org-museum--check-labs))
+    ("移除实验"
+     (when (yes-or-no-p "仅删除当前实验声明，保留标题和 ID？")
+       (delete-region (line-beginning-position) (line-beginning-position 2))))))
+
+(defun org-museum--choose-insertion ()
+  (let* ((tables (mapcar (lambda (item) (cons (concat "表格 · " (car item)) (cdr item)))
+                         org-museum--table-choices))
+         (choice (completing-read "插入实验：" (append tables org-museum--lab-choices '(("检查整篇")))
+                                  nil t)))
+    (cond ((equal choice "检查整篇") (org-museum--check-labs))
+          ((assoc choice tables) (org-museum--insert-or-remove-table (cdr (assoc choice tables))))
+          ((assoc choice org-museum--lab-choices)
+           (org-museum--open-lab (cdr (assoc choice org-museum--lab-choices))))
+          (t (user-error "未选择实验")))))
+
 ;;;###autoload
 (defun org-museum-interactive (&optional kind manage)
-  "在 SQL 或表格中管理实验，在 MUSEUM_LAB 声明行预览。空行插入例表，声明行按 C-c C-c 复算。"
-  (interactive (list nil t))
+  "空行创建实验，在声明行、SQL 或表格中管理。加 C-u 检查整篇。"
+  (interactive (list nil (if current-prefix-arg 'check t)))
   (unless (derived-mode-p 'org-mode) (user-error "请在 Org 笔记中操作"))
   (cond
+   ((eq manage 'check) (org-museum--check-labs))
+   ((and (buffer-narrowed-p)
+         (let ((start (line-beginning-position)) (end (line-end-position)))
+           (save-restriction
+             (widen)
+             (or (/= start (line-beginning-position)) (/= end (line-end-position))))))
+    (user-error "请先展开被截断的行"))
    ((and manage (org-museum-sql--at-point)) (org-museum-sql))
    ((and manage
          (save-excursion
@@ -484,15 +643,17 @@
            (let ((case-fold-search t))
              (looking-at-p "^[ \t]*#\\+MUSEUM_LAB:")))
          (eq (org-element-type (org-element-at-point)) 'keyword))
-    (org-museum-interactive-preview))
+    (org-museum--manage-lab))
    (t
     (when (org-in-block-p '("src" "example" "export" "comment"))
       (user-error "请在代码块外操作"))
     (when (and kind (not (rassoc kind org-museum--table-choices))) (user-error "未知实验"))
     (let* ((case-fold-search t)
            (start (and manage (org-museum--table-marker))))
-      (if start (org-museum--manage-table start)
-        (org-museum--insert-or-remove-table kind))))))
+      (cond (start (org-museum--manage-table start))
+            ((and manage (save-excursion (beginning-of-line) (looking-at-p "^[ \t]*$")))
+             (org-museum--choose-insertion))
+            (t (org-museum--insert-or-remove-table kind)))))))
 
 (defun org-museum--insert-or-remove-table (kind)
     (atomic-change-group

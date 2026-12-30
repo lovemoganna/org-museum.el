@@ -1,0 +1,165 @@
+"""Local Emacs form adapter. The publisher remains the validation authority."""
+import csv
+import io
+import json
+import re
+import sys
+
+from museum_pipeline import (Invalid, LABS, compact_decision, general_result,
+                             lab_anchor, lab_expected, metadata, parse_lab)
+
+# Editable rows. Uppercase fields are singletons, lowercase are repeatable.
+FIELDS = {
+    "question": ("问题", "S"),
+    "terms": ("样本|数值|权重", "sii"), "threshold": ("阈值", "I"),
+    "values": ("数值或NULL", "k"), "links": ("账户|设备", "ss"),
+    "opening": ("期初", "I"), "closing": ("期末", "I"),
+    "entries": ("项目|金额|计入", "sib"),
+    "nodes": ("编号|名称|属性", "sss"), "edges": ("起点|关系|终点", "sss"),
+    "unique": ("限制单一去向", "B"), "steps": ("步骤|通过", "sb"),
+    "facts": ("事实", "s"), "options": ("选项", "s"), "answer": ("答案序号", "A"),
+    "evidence": ("证据缺口", "S"), "condition": ("适用条件", "S"),
+    "name": ("场景", "S"), "rule": ("规则", "S"),
+    "scores": ("编号|成绩", "si"), "orders": ("订单|键|金额", "ski"),
+    "tags": ("标签|键", "sk"), "accounts": ("账户|币种|余额", "ssi"),
+}
+SAMPLES = {
+    "average": ("补录一个零值，平均数会变吗？", dict(values=[10, 20, None])),
+    "variable": ("加权均值达到阈值了吗？", dict(terms=[["甲", 10, 1], ["乙", 20, 3]], threshold=17)),
+    "shared": ("哪些账户共用设备？", dict(links=[["A", "D1"], ["B", "D1"], ["C", "D2"]])),
+    "balance": ("漏记费用会产生多少差额？", dict(opening=100, entries=[["收入", 50, True],
+                                                       ["费用", -2, False]], closing=148)),
+    "relation": ("一个账户可以关联几笔交易？", dict(nodes=[["A", "账户", "付款方"],
+                  ["X", "交易一", "金额 10"], ["Y", "交易二", "金额 20"]],
+                  edges=[["A", "发生", "X"], ["A", "发生", "Y"]], unique=False)),
+    "process": ("哪一步阻止了发布？", dict(steps=[["构建", True], ["测试", False], ["发布", True]])),
+    "decision": ("可以确认送达吗？", dict(facts=["包裹已发出"], options=["确认", "暂缓"],
+                                     answer=1, evidence="缺少签收记录", condition="核对签收人后确认")),
+}
+CASES = {
+    "rank": [dict(name="并列第一", rule="DESC", data=dict(scores=[["A", 90], ["B", 90], ["C", 80]]))],
+    "join": [dict(name="重复匹配", rule="LEFT", data=dict(orders=[["A", 1, 20], ["B", None, 10]],
+                                                   tags=[["X", 1], ["Y", 1]]))],
+    "mean": [dict(name="分币种", rule="GT", data=dict(accounts=[["A", "USDT", 10],
+                                                     ["B", "USDT", 20], ["C", "USDC", 50]]))],
+}
+
+
+def display(key, value, prefix=""):
+    title, types = FIELDS[key]
+    for item in [value] if types.isupper() else value:
+        row = item if isinstance(item, list) else [item]
+        cells = ["NULL" if v is None else ("是" if v else "否") if t == "b"
+                 else str(v + 1) if t == "a" else str(v) for t, v in zip(types.lower(), row)]
+        buf = io.StringIO()
+        csv.writer(buf, delimiter="|", lineterminator="").writerow(cells)
+        yield prefix + title + "：" + buf.getvalue()
+
+
+def form(kind, lab=None):
+    lines = []
+    if kind in LABS:
+        for case in lab["cases"] if lab else CASES[kind]:
+            for key in ("name", "rule"):
+                lines.extend(display(key, case[key]))
+            for key, value in case["data"].items():
+                lines.extend(display(key, value))
+            lines.append("")
+    else:
+        question, data = (lab["question"], lab["data"]) if lab else SAMPLES[kind]
+        lines.extend(display("question", question))
+        for key in SAMPLES[kind][1]:
+            lines.extend(display(key, data[key]))
+        if lab and "counter" in lab:
+            for key in ("facts", "answer", "evidence", "condition"):
+                lines.extend(display(key, lab["counter"][key], "反例"))
+    return "\n".join(lines) + "\n"
+
+
+def decode(t, value):
+    if t == "s":
+        return value
+    if t == "b":
+        return {"是": True, "否": False}[value]
+    if t == "k" and value.upper() == "NULL":
+        return None
+    return int(value) - (t == "a")
+
+
+def build(kind, anchor, text):
+    names = {title: key for key, (title, _) in FIELDS.items()}
+    cases, data, alt, top = [], {}, {}, {}
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        label, sep, raw = line.partition("：")
+        counter = label.startswith("反例")
+        try:
+            key = names[label.removeprefix("反例")]
+            types = FIELDS[key][1]
+            cells = next(csv.reader([raw], delimiter="|", strict=True))
+            if not sep or len(cells) != len(types):
+                raise ValueError()
+            row = [decode(t, v.strip()) for t, v in zip(types.lower(), cells)]
+            if counter:
+                if kind != "decision" or key not in ("facts", "answer", "evidence", "condition"):
+                    raise ValueError()
+                dest = alt
+            elif kind in LABS:
+                if key == "name":
+                    cases.append(dict(data={}))
+                dest = cases[-1] if key in ("name", "rule") else cases[-1]["data"]
+            else:
+                dest = top if key == "question" else data
+            if types.isupper():
+                if key in dest:
+                    raise ValueError()
+                dest[key] = row[0]
+            else:
+                dest.setdefault(key, []).append(row[0] if len(row) == 1 else row)
+        except (KeyError, ValueError, csv.Error, IndexError, StopIteration):
+            raise Invalid(f"表单第 {n} 行：请检查字段、分列、整数和是/否，单值字段不能重复") from None
+    if kind in LABS:
+        lab = dict(v=1, kind=kind, unit=LABS[kind][0], cases=cases)
+        for case in cases:
+            case["expected"] = lab_expected(kind, case["data"], case["rule"])
+    else:
+        lab = dict(v=2, kind=kind, unit=anchor, question=top["question"], data=data)
+        if kind == "decision":
+            if alt:
+                lab["counter"] = alt
+            lab = compact_decision(lab)
+        else:
+            lab["expected"] = general_result(lab)
+    value = json.dumps(lab, ensure_ascii=False, separators=(",", ":"))
+    if lab_anchor(parse_lab(value)) != anchor:
+        raise Invalid("当前标题的 CUSTOM_ID 与实验不匹配")
+    return value
+
+
+def run(req):
+    if "source" in req:
+        labs = metadata(req["source"]).get("_labs", [])
+        if req.get("value") and parse_lab(req["value"]) not in labs:
+            raise Invalid("发布器未识别新实验，请在标题下的普通空行创建，避开块和抽屉")
+        return dict(count=len(labs))
+    if "form" in req:
+        return dict(value=build(req["kind"], req["anchor"], req["form"]))
+    lab = parse_lab(req["value"]) if req.get("value") else None
+    kind = lab["kind"] if lab else req["kind"]
+    if kind not in LABS and kind not in SAMPLES:
+        raise Invalid("此类型请使用表格菜单管理")
+    return dict(kind=kind, anchor=lab_anchor(lab) if lab else LABS[kind][0].lower() if kind in LABS else None,
+                form=form(kind, lab))
+
+
+if __name__ == "__main__":
+    try:
+        result = run(json.load(sys.stdin))
+    except (ValueError, TypeError, KeyError, IndexError, ArithmeticError, RecursionError) as exc:
+        msg = str(exc) if isinstance(exc, Invalid) else ""
+        if not msg or msg.startswith("org: invalid lab"):
+            msg = "请核对必填行、编号、取值范围、答案序号及反例条件"
+        match = re.search(r"第\s*(\d+)\s*行", msg)
+        result = dict(error=msg, line=int(match[1]) if match else None)
+    print(json.dumps(result, ensure_ascii=False))
