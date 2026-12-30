@@ -1,4 +1,4 @@
-"""Serve one Org SQL block or validated table experiment on a temporary loopback URL."""
+"""Serve one SQL block, table or declared lesson on a temporary loopback URL."""
 import html
 import json
 import secrets
@@ -8,21 +8,43 @@ import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from museum_pipeline import (DATASETS, SQL_RUNTIME, Invalid, format_sql_batch, metadata,
+from museum_pipeline import (DATASETS, SQL_RUNTIME, Invalid, format_sql_batch, metadata, lab_anchor,
                              sample_database, sql_context, sql_dataset)
 
 ASSETS = Path(__file__).resolve().parents[1] / "resources" / "labs"
 
 
-def render(text, nonce):
-    meta = metadata(text)
-    if len(meta.get("_tables", {})) != 1 or len(meta.get("_labs", [])) != 1:
-        raise Invalid("请选择一个表格实验")
-    data = html.escape(json.dumps(meta["_labs"][0], ensure_ascii=False))
+def declared_lab(text):
+    try:
+        item = json.loads(text)
+        anchor, value = item["anchor"], item["value"]
+        if not all(isinstance(x, str) and x.splitlines() == [x] for x in (anchor, value)):
+            raise Invalid("实验声明与 CUSTOM_ID 必须各占一行")
+        # Send only the two fields that the publisher needs for this section.
+        source = f"* Preview\n:PROPERTIES:\n:CUSTOM_ID: {anchor}\n:END:\n#+MUSEUM_LAB: {value}\n"
+        return metadata(source)["_labs"][0]
+    except (KeyError, IndexError, ValueError, TypeError, RecursionError):
+        raise Invalid("实验校验失败，请核对当前标题的 CUSTOM_ID、实验声明及预期结果") from None
+
+
+def render(text, nonce, route="", lab=None):
+    if lab is None:
+        meta = metadata(text)
+        if len(meta.get("_tables", {})) != 1 or len(meta.get("_labs", [])) != 1:
+            raise Invalid("请选择一个表格实验")
+        lab = meta["_labs"][0]
+    data = html.escape(json.dumps(lab, ensure_ascii=False, allow_nan=False))
     css = "\n".join((ASSETS / name).read_text(encoding="utf-8")
                     for name in ("labs.css", "general.css"))
-    js = (ASSETS / "general.js").read_text(encoding="utf-8")
-    section = f'<section data-museum-lab="{data}">实验未能加载，请检查浏览器脚本设置。</section>'
+    section = f'<section id="lab-{html.escape(lab_anchor(lab))}" data-museum-lab="{data}">实验未能加载，请检查浏览器脚本设置。</section>'
+    if lab["v"] == 1:
+        script = f'<script type="module" src="{route}/labs/ui.js"></script>'
+    else:
+        js = (ASSETS / "general.js").read_text(encoding="utf-8")
+        script = f'<script type="module" nonce="{nonce}">' + js + """
+const previewRoot = document.querySelector('[data-museum-lab]');
+mount(previewRoot, JSON.parse(previewRoot.dataset.museumLab));
+</script>"""
     return ("""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <title>当前实验 · Org Museum</title><style>
 :root {color-scheme:light dark;--museum-text:CanvasText;--museum-surface:Canvas;
@@ -35,11 +57,8 @@ def render(text, nonce):
 body {max-width:980px;margin:3rem auto;padding:0 1rem;font-family:var(--museum-sans-font)}
 small {color:var(--museum-text-muted)}
 """ + css + """</style><body class="museum-labs-page"><main id="content">
-<small>Org Museum　/　当前实验预览　·　网页修改不会写回笔记</small>
-""" + section + f'</main><script type="module" nonce="{nonce}">' + js + """
-const previewRoot = document.querySelector('[data-museum-lab]');
-mount(previewRoot, JSON.parse(previewRoot.dataset.museumLab));
-</script></body></html>""").encode("utf-8")
+<small>Org Museum　/　当前实验预览　·　修改不会写回笔记　·　下次预览时失效，最长 10 分钟</small>
+""" + section + '</main>' + script + '</body></html>').encode("utf-8")
 
 
 ENGINE = ASSETS.parents[1]
@@ -108,12 +127,17 @@ pre.museumSetCodeExpanded(true);
 </script></body></html>""".encode("utf8")
 
 
-def serve(text, sql=False):
+def serve(text, sql=False, declared=False):
     nonce = secrets.token_urlsafe(24)
     route = "/" + secrets.token_urlsafe(24)
-    page = render_sql(text, nonce, route) if sql else render(text, nonce)
+    lab = declared_lab(text) if declared else None
+    page = render_sql(text, nonce, route) if sql else render(text, nonce, route, lab)
+    files = SQL_FILES if sql else set()
+    if lab and lab["v"] == 1:
+        files = {"labs/ui.js", "labs/runtime.js", "labs/sql.js", "labs/worker.js",
+                 "labs/duckdb.js", "labs/duckdb-mvp.wasm", "highlight.min.js"}
     policy = f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; frame-ancestors 'none'"
-    if sql:
+    if files:
         policy = (f"default-src 'none'; script-src 'self' 'nonce-{nonce}' 'wasm-unsafe-eval'; "
                   "style-src 'self' 'unsafe-inline'; font-src 'self'; worker-src 'self'; "
                   "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
@@ -128,11 +152,11 @@ def serve(text, sql=False):
             path = self.path.partition("?")[0]
             if path == route:
                 content, kind = page, "text/html; charset=utf-8"
-            elif sql and path.startswith(route + "/"):
+            elif files and path.startswith(route + "/"):
                 name = path[len(route) + 1:]
-                if name == "labs/datasets.json":
+                if sql and name == "labs/datasets.json":
                     content, kind = sample_database(ENGINE), "application/json"
-                elif name in SQL_FILES:
+                elif name in files:
                     content = (ASSETS.parent / name).read_bytes()
                     kind = TYPES[Path(name).suffix]
                 else:
@@ -159,6 +183,6 @@ def serve(text, sql=False):
 
 if __name__ == "__main__":
     try:
-        serve(sys.stdin.read(), sql=sys.argv[1:] == ["--sql"])
+        serve(sys.stdin.read(), sql=sys.argv[1:] == ["--sql"], declared=sys.argv[1:] == ["--lab"])
     except Invalid as exc:
         sys.exit(str(exc))

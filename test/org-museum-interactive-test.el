@@ -254,3 +254,43 @@
         (insert "\n#+MUSEUM_INTERACTIVE: condition ")
         (org-museum--experiment-hint)
         (should (string-match-p "阈值" shown))))))
+
+(ert-deftest museum-preview-lab-section-boundaries ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "* private\n:PROPERTIES:\n:CUSTOM_ID: own\n:END:\n"
+            "#+begin_example\n#+MUSEUM_LAB: fake\n#+end_example\n"
+            "private prose\n#+museum_lab: {\"draft\":1}\n\n"
+            "** Child\n:PROPERTIES:\n:CUSTOM_ID: other\n:END:\n#+MUSEUM_LAB: other\n")
+    (goto-char 1)
+    (let ((before (buffer-string)) captured)
+      (cl-letf (((symbol-function 'browse-url) #'ignore)
+                ((symbol-function 'org-museum--serve-preview)
+                 (lambda (text kind)
+                   (should (eq kind 'lab))
+                   (push (json-read-from-string text) captured)
+                   "http://127.0.0.1/preview")))
+        (org-museum-interactive-preview)
+        (search-forward "draft")
+        (call-interactively #'org-museum-interactive)
+        (should (= 2 (length captured)))
+        (dolist (item captured)
+          (should (equal (alist-get 'anchor item) "own"))
+          (should (equal (alist-get 'value item) "{\"draft\":1}")))
+        (should (equal before (buffer-string)))
+        (forward-line 1)
+        (cl-letf (((symbol-function 'org-museum--insert-or-remove-table) (lambda (_) 'insert)))
+          (should (eq 'insert (call-interactively #'org-museum-interactive))))))))
+
+(ert-deftest museum-preview-lab-rejects-ambiguous-section ()
+  (dolist (text '("* No id\n#+MUSEUM_LAB: {}\n"
+                  "* Plan\nDEADLINE: <2026-01-01 Thu>\n:PROPERTIES:\n:CUSTOM_ID: test\n:END:\n#+MUSEUM_LAB: {}\n"
+                  "* Parent\n** Child\n:PROPERTIES:\n:CUSTOM_ID: test\n:END:\n#+MUSEUM_LAB: {}\n"
+                  "* Two\n:PROPERTIES:\n:CUSTOM_ID: test\n:END:\n#+MUSEUM_LAB: {}\n#+MUSEUM_LAB: {}\n"))
+    (with-temp-buffer
+      (org-mode)
+      (insert text)
+      (goto-char 1)
+      (cl-letf (((symbol-function 'org-museum--serve-preview)
+                 (lambda (&rest _) (ert-fail "Sent an invalid section"))))
+        (should-error (org-museum-interactive-preview) :type 'user-error)))))

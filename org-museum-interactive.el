@@ -322,14 +322,15 @@
 (defun org-museum--serve-table (text)
   (org-museum--serve-preview text nil))
 
-(defun org-museum--serve-preview (text sql-p)
+(defun org-museum--serve-preview (text mode)
   (with-temp-buffer
     (let* ((proc (make-process
                   :name "museum-preview" :buffer (current-buffer) :noquery t
                   :connection-type 'pipe :coding 'utf-8-unix :sentinel #'ignore
                   :command (append (list (or (bound-and-true-p org-museum-source-sync-python) "python")
                                          "-X" "utf8" org-museum--preview-script)
-                                   (when sql-p '("--sql")))))
+                                   (cond ((eq mode 'lab) '("--lab"))
+                                         (mode '("--sql"))))))
            (deadline (+ 5 (float-time))) url)
       (unwind-protect
           (progn
@@ -350,25 +351,56 @@
             url)
         (unless (eq proc org-museum--preview-process) (delete-process proc))))))
 
+(defun org-museum--preview-lab ()
+  "Preview the single declaration in this section without sending its prose."
+  (save-excursion
+    (when (org-before-first-heading-p) (user-error "请将实验声明放在带 CUSTOM_ID 的标题下"))
+    (org-back-to-heading t)
+    (let ((id (org-entry-get nil "CUSTOM_ID" nil))
+          (limit (save-excursion (outline-next-heading) (point)))
+          (case-fold-search t) value)
+      (while (re-search-forward "^[ \t]*#\\+MUSEUM_LAB:" limit t)
+        (let ((element (org-element-at-point)))
+          (when (and (eq (org-element-type element) 'keyword)
+                     (equal (org-element-property :key element) "MUSEUM_LAB"))
+            (when value (user-error "本节包含多个实验，请按标题拆分"))
+            (setq value (org-element-property :value element)))))
+      (unless value (user-error "请将光标放在 SQL、交互表格或包含 MUSEUM_LAB 的章节中"))
+      (unless id (user-error "当前标题缺少 CUSTOM_ID"))
+      (org-back-to-heading t)
+      (forward-line 1)
+      (unless (looking-at-p "^[ 	]*:PROPERTIES:[ 	]*$")
+        (user-error "发布器要求 :PROPERTIES: 紧跟本节标题"))
+      (browse-url
+       (org-museum--serve-preview
+        (json-encode (list (cons 'anchor id) (cons 'value value))) 'lab)))))
+
 ;;;###autoload
 (defun org-museum-interactive-preview ()
-  "在浏览器预览当前 SQL 或表格实验，包括尚未保存的修改。"
+  "预览光标处的 SQL、交互表格或当前章节实验，包括尚未保存的修改。"
   (interactive)
-  (let ((block (and (derived-mode-p 'org-mode) (org-museum-sql--at-point))))
-    (if (not block)
-        (org-museum--preview-current-table)
-      (let* ((options (org-museum-sql--read block))
-             (body (org-element-property :value block))
-             (case-fold-search t)
-             (payload (json-encode
-                       (list (cons 'sql (org-remove-indentation body))
-                             (cons 'language (downcase (org-element-property :language block)))
-                             (cons 'run (cdr (assoc ":run" options)))
-                             (cons 'dataset (cdr (assoc ":dataset" options)))
-                             (cons 'expected (cdr (assoc ":expect-error" options)))))))
-        (when (string-match-p "^[ \t]*#\\+begin_src\\(?:[ \t]\\|$\\)" body)
-          (user-error "检测到嵌套代码块，请先补齐 #+end_src"))
-        (browse-url (org-museum--serve-preview payload t))))))
+  (unless (derived-mode-p 'org-mode) (user-error "请在 Org 笔记中操作"))
+  (let ((block (org-museum-sql--at-point)))
+    (cond
+     (block (org-museum--preview-sql block))
+     ((org-in-block-p '("src" "example" "export" "comment"))
+      (user-error "请在 Org 正文中操作"))
+     ((org-museum--table-marker) (org-museum--preview-current-table))
+     (t (org-museum--preview-lab)))))
+
+(defun org-museum--preview-sql (block)
+  (let* ((options (org-museum-sql--read block))
+         (body (org-element-property :value block))
+         (case-fold-search t)
+         (payload (json-encode
+                   (list (cons 'sql (org-remove-indentation body))
+                         (cons 'language (downcase (org-element-property :language block)))
+                         (cons 'run (cdr (assoc ":run" options)))
+                         (cons 'dataset (cdr (assoc ":dataset" options)))
+                         (cons 'expected (cdr (assoc ":expect-error" options)))))))
+    (when (string-match-p "^[ \t]*#\\+begin_src\\(?:[ \t]\\|$\\)" body)
+      (user-error "检测到嵌套代码块，请先补齐 #+end_src"))
+    (browse-url (org-museum--serve-preview payload t))))
 
 (defun org-museum--preview-current-table ()
   (unless (and (derived-mode-p 'org-mode)
@@ -441,18 +473,26 @@
 
 ;;;###autoload
 (defun org-museum-interactive (&optional kind manage)
-  "在 SQL 源块中管理网页运行和样例，在表格中管理实验。空行插入例表，声明行按 C-c C-c 复算。"
+  "在 SQL 或表格中管理实验，在 MUSEUM_LAB 声明行预览。空行插入例表，声明行按 C-c C-c 复算。"
   (interactive (list nil t))
   (unless (derived-mode-p 'org-mode) (user-error "请在 Org 笔记中操作"))
-  (if (and manage (org-museum-sql--at-point))
-      (org-museum-sql)
+  (cond
+   ((and manage (org-museum-sql--at-point)) (org-museum-sql))
+   ((and manage
+         (save-excursion
+           (beginning-of-line)
+           (let ((case-fold-search t))
+             (looking-at-p "^[ \t]*#\\+MUSEUM_LAB:")))
+         (eq (org-element-type (org-element-at-point)) 'keyword))
+    (org-museum-interactive-preview))
+   (t
     (when (org-in-block-p '("src" "example" "export" "comment"))
       (user-error "请在代码块外操作"))
     (when (and kind (not (rassoc kind org-museum--table-choices))) (user-error "未知实验"))
     (let* ((case-fold-search t)
            (start (and manage (org-museum--table-marker))))
       (if start (org-museum--manage-table start)
-        (org-museum--insert-or-remove-table kind)))))
+        (org-museum--insert-or-remove-table kind))))))
 
 (defun org-museum--insert-or-remove-table (kind)
     (atomic-change-group
