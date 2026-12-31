@@ -996,8 +996,8 @@
     (unless existing
       (save-excursion
         (goto-char (point-min))
-        (when (re-search-forward "^[ \t]*#\\+MUSEUM_RULE:" nil t)
-          (user-error "本文已有规则引用"))))
+        (when (re-search-forward (concat "^[ \t]*#\\+MUSEUM_RULE:[ \t]*" (regexp-quote key) "[ \t]*$") nil t)
+          (user-error "本文已引用此规则"))))
     (unless (and key (string-match-p "\\`[a-z][a-z0-9_]*\\'" key))
       (user-error "无效的规则标识"))
     (org-museum--rule-tool key)

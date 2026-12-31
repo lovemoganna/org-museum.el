@@ -596,3 +596,11 @@
     (org-mode)
     (insert "#+MUSEUM_RULE: --list")
     (should-error (org-museum-rule) :type 'user-error)))
+
+(ert-deftest museum-rule-two-references ()
+  (with-temp-buffer
+    (org-mode)
+    (org-museum-rule "m10")
+    (org-museum-rule "m11")
+    (should (equal (buffer-string) "#+MUSEUM_RULE: m10\n\n#+MUSEUM_RULE: m11\n"))
+    (should-error (org-museum-rule "m11") :type 'user-error)))

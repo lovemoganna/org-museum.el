@@ -465,7 +465,8 @@ def rule_lab_module():
 def inject_rule(candidate, record, assets, engine, rule):
     page = candidate / record["href"]
     doc = page.read_text("utf-8")
-    marker = r"<p>\s*MuseumRuleSlotV1\s*</p>"
+    key = rule["key"]
+    marker = rf"<p>\s*MuseumRuleSlotV1{key}\s*</p>"
     if len(re.findall(marker, doc)) != 1 or "</head>" not in doc:
         raise Invalid("org: 规则引用须独立成段 " + record["path"])
     for name in ("rule.js", "rule.css"):
@@ -473,13 +474,12 @@ def inject_rule(candidate, record, assets, engine, rule):
     prefix = Path(os.path.relpath(assets, page.parent)).as_posix()
     head = (f'<link rel="stylesheet" href="{prefix}/rule.css">\n'
             f'<script type="module" src="{prefix}/rule.js"></script>\n')
-    key = rule["key"]
     if f'id="lab-{key}"' in doc:
         raise Invalid(f"org: lab-{key} 已被占用")
-    doc = doc.replace('<span class="museum-org-line">MuseumRuleSlotV1</span>',
+    doc = doc.replace(f'<span class="museum-org-line">MuseumRuleSlotV1{key}</span>',
                       f'<span class="museum-org-line">#+MUSEUM_RULE: {key}</span>')
     doc = re.sub(marker, lambda _: rule_lab_module().render(rule), doc)
-    page.write_bytes(doc.replace("</head>", head + "</head>", 1).encode("utf-8"))
+    page.write_bytes(doc.replace("</head>", ("" if head in doc else head) + "</head>", 1).encode("utf-8"))
 
 
 def inject_labs(root, engine, candidate, records):
@@ -496,8 +496,8 @@ def inject_labs(root, engine, candidate, records):
         if record["status"] != "published":
             continue
         meta = metadata((root / record["path"]).read_text(encoding="utf-8-sig"))
-        if "_rule" in meta:
-            inject_rule(candidate, record, assets, engine, meta["_rule"][1])
+        for _, rule in meta.get("_rules", []):
+            inject_rule(candidate, record, assets, engine, rule)
         labs = meta.get("_labs", [])
         if not labs:
             continue
@@ -757,10 +757,11 @@ def metadata(text: str):
                 if ((index and lines[index-1].strip()) or
                         (index+1 < len(lines) and lines[index+1].strip())):
                     raise Invalid(f"第 {index+1} 行：请在规则引用前后保留空行")
-                if "_rule" in headers or drawer == "properties":
-                    raise Invalid("org: 每篇仅允许一条独立规则引用")
+                rules = headers.setdefault("_rules", [])
+                if any(rule["key"] == value for _, rule in rules) or drawer == "properties":
+                    raise Invalid("org: 规则重复或位于属性抽屉")
                 try:
-                    headers["_rule"] = (index, rule_lab_module().load(value))
+                    rules.append((index, rule_lab_module().load(value)))
                 except ValueError as exc:
                     raise Invalid(f"第 {index+1} 行：{exc}") from exc
                 continue
@@ -1216,8 +1217,8 @@ def build(root: Path, engine: Path, output: Path, emacs: str):
             if "museum_interactive:" in text.lower() or "museum_rule:" in text.lower():
                 lines = text.splitlines(keepends=True)
                 meta = metadata(text)
-                if "_rule" in meta:
-                    lines[meta["_rule"][0]] = "MuseumRuleSlotV1\n"
+                for index, rule in meta.get("_rules", []):
+                    lines[index] = f'MuseumRuleSlotV1{rule["key"]}\n'
                 for unit, index in meta.get("_tables", {}).items():
                     # Only mark the isolated export copy. The original table remains readable.
                     indent = re.match(r"[ \t]*", lines[index])[0]

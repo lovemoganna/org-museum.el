@@ -8,6 +8,7 @@
 | 范围 | 主体 | 粒度 | 时间 | 组合依据 |
 | account | 账户 | 本次提币 | 申请时点 | 同账户同申请的登录会话与提币记录 |
 | event | 事件 | 事件×规则版本 | 事件发生时 | 固定教学版本 V1，事件币种与规则币种匹配后才比较金额 |
+| lifecycle | 案件 | 每案一行 | 观察日结束 | 仅使用同案截至观察日的最后状态，重开须指定计时口径 |
 
 #+NAME: atoms
 | 范围 | ID | 原子 | 类型 | 单位 | 来源 | 定义 | 前置条件 |
@@ -17,8 +18,11 @@
 | account | address | 提币地址首次使用 | bool | - | 模拟提币申请 | 该账户此前未向此地址申请提币 | - |
 | event | currency | 币种一致 | bool | - | M10 · Event 与 Rule | 事件币种与规则币种 USDT 相同 | - |
 | event | amount | 事件金额 | int | USDT | M10 · Event | 仅取同币种事件金额，空值不补零 | currency |
+| lifecycle | pending | 案件未结 | bool | - | M11 · StatusEvent | 观察日最后状态为开启或重开 | - |
+| lifecycle | days | 已过天数 | int | 天 | M11 · Case 与 StatusEvent | 观察日减计时起点的自然日差，起始日为零 | pending |
 
 #+NAME: rules
 | 规则 | 范围 | 标题 | 上限 |
 | withdrawal | account | 异常提币模式 | 50000 |
 | m10 | event | 事件金额阈值 | 500 |
+| m11 | lifecycle | 案件超时未结 | 30 |

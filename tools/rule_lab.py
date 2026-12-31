@@ -70,7 +70,7 @@ def registry():
     for group, key, name, kind, unit, origin, meaning, guard in data["atoms"][1:]:
         require(group in scopes and IDENTIFIER.fullmatch(key) and key not in atoms[group], "范围或原子 ID 无效")
         require(NAME.fullmatch(name) and all(a["name"] != name for a in atoms[group].values()), "原子名称无效或重复")
-        require((kind, unit) == (("int", "USDT") if key == "amount" else ("bool", "-")), "类型或单位错误")
+        require((kind, unit) == {"amount": ("int", "USDT"), "days": ("int", "天")}.get(key, ("bool", "-")), "类型或单位错误")
         atom = dict(id=key, name=name, kind=kind, unit=unit, origin=origin, meaning=meaning)
         if guard != "-":
             require(kind == "int" and guard != key, "无效前置条件")
@@ -92,16 +92,39 @@ def registry():
     return rules
 
 
+def case_history(rows, observe):
+    require(rows[0] == ["案件", "十二月日期", "状态"] and 1 <= observe <= 31, "观察日或事件表头错误")
+    cases = {}
+    for case, raw, state in rows[1:]:
+        require(re.fullmatch("[A-Z]", case), "案件标识须为单个大写字母")
+        day = literal(raw, "int")
+        events = cases.setdefault(case, [])
+        require(1 <= day <= 31 and (not events or day > events[-1][0]), "日期须为 1–31 且同案严格递增")
+        require(len(events) < 3 and state == ("开启", "结案", "假设重开")[len(events)], "案件状态顺序错误")
+        events.append([day, state])
+    require(1 <= len(cases) <= 6 and all(events[0][0] == 1 for events in cases.values()),
+            "十二月教学样本只支持 1 至 6 件同月首日开启的案件")
+    return dict(observe=observe, cases=cases)
+
+
 def compile_rule(source, ref="withdrawal", *, catalog=None):
     catalog = registry() if catalog is None else catalog
     require(ref in catalog, "未登记的规则引用")
     title, scope, roles, maximum = catalog[ref]
     require(header(source, "VERSION") == "1" and header(source, "TITLE") == title, "名称或版本不支持")
     intro = header(source, "INTRO")
-    data = tables(source, ("samples", "checks"))
-    require(len(data["samples"]) == 2, "需要一行示例")
-    keys, samples = data["samples"]
-    require(len(set(keys)) == len(keys) and "amount" in keys and 2 <= len(keys) <= 12, "原子重复或缺少金额")
+    timeline = None
+    metric = "days" if "days" in roles else "amount"
+    if metric == "days":
+        data = tables(source, ("events", "checks"))
+        require(maximum == 30, "十二月最多经过 30 天")
+        timeline = case_history(data["events"], literal(header(source, "OBSERVE"), "int"))
+        keys, samples = ["pending", "days"], ["unknown", "unknown"]
+    else:
+        data = tables(source, ("samples", "checks"))
+        require(len(data["samples"]) == 2, "需要一行示例")
+        keys, samples = data["samples"]
+    require(len(set(keys)) == len(keys) and metric in keys and 2 <= len(keys) <= 12, "原子重复或缺少度量")
     atoms = {}
     for key, sample in zip(keys, samples):
         require(key in roles, "未登记或跨范围原子 " + key)
@@ -139,7 +162,7 @@ def compile_rule(source, ref="withdrawal", *, catalog=None):
             require(name in atoms and name not in used, "未登记或重复引用 " + name)
             used.add(name)
             atom = atoms[name]
-            require(op == (">=" if atom["kind"] == "int" else "="), f"{name} 不支持 {op}")
+            require(op == ({"days": ">", "amount": ">="}.get(atom["id"], "=")), f"{name} 不支持 {op}")
             node = dict(op=op, target=literal(take(), atom["kind"]), **atom)
         take(")")
         return node
@@ -149,12 +172,12 @@ def compile_rule(source, ref="withdrawal", *, catalog=None):
     root = parse(1)
     take(")")
     require(not tokens and used == set(atoms), "多余内容或缺少必要原子")
-    amount = next(a for a in atoms.values() if a["id"] == "amount")
+    amount = next(a for a in atoms.values() if a["id"] == metric)
     guard = amount.get("requires")
     if guard:
         require(root["op"] == "AND" and root["children"][0]["id"] == guard
-                and root["children"][0].get("target") is True and root["children"][1]["id"] == "amount",
-                "金额比较前须先核对所属范围的前置条件")
+                and root["children"][0].get("target") is True and root["children"][1]["id"] == metric,
+                "比较前须先核对所属范围的前置条件")
 
     def check(node, facts):
         op = node["op"]
@@ -169,10 +192,12 @@ def compile_rule(source, ref="withdrawal", *, catalog=None):
         actual = facts[node["id"]]
         if actual is None or ("requires" in node and facts[node["requires"]] is not True):
             return None
+        if op == ">":
+            return actual > node["target"]
         return actual == node["target"] if op == "=" else actual >= node["target"]
 
     def threshold(node):
-        if node["id"] == "amount":
+        if node["id"] == metric:
             return node["target"]
         return next((v for c in node.get("children", []) if (v := threshold(c)) is not None), None)
 
@@ -184,17 +209,21 @@ def compile_rule(source, ref="withdrawal", *, catalog=None):
     for number, row in enumerate(cases, 1):
         facts = {}
         for key, raw in zip(keys, row):
-            if key == "amount" and raw in offsets:
+            if key == metric and raw in offsets:
                 facts[key] = limit + offsets[raw]
             else:
                 facts[key] = None if raw == "unknown" else literal(raw, roles[key]["kind"])
-        require(facts["amount"] is None or 0 <= facts["amount"] <= maximum,
-                f"第 {number} 组反例的金额超出教学范围 0–{maximum}")
+        require(facts[metric] is None or 0 <= facts[metric] <= maximum,
+                f"第 {number} 组反例的数值超出教学范围 0–{maximum}")
         expected = None if row[-1] == "unknown" else literal(row[-1], "bool")
         require(check(root, facts) is expected, f"第 {number} 组教学反例不通过")
+    neighbor = "T+1" if (timeline and limit < maximum) or not limit else "T-1"
     require({row[-1] for row in cases} == {"true", "false", "unknown"}
-            and {"T", "T-1" if limit else "T+1"} <= {row[keys.index("amount")] for row in cases}, "缺少三态或阈值边界反例")
-    return dict(v=1, title=title, scope=scope, root=root, key=ref, intro=intro, maximum=maximum)
+            and {"T", neighbor} <= {row[keys.index(metric)] for row in cases}, "缺少三态或阈值边界反例")
+    rule = dict(v=1, title=title, scope=scope, root=root, key=ref, intro=intro, maximum=maximum)
+    if timeline:
+        rule["timeline"] = timeline
+    return rule
 
 
 def load(key):
@@ -235,7 +264,7 @@ STYLE = "style-ink-and-signal.puml"
 
 def layout(puml):
     # Reserve five digits so changing a teaching parameter never needs Java.
-    template = re.sub(r"(?m)(>= )\d+$", r"\g<1>50000", puml)
+    template = re.sub(r"(?m)(>=? )\d+$", r"\g<1>50000", puml)
     style = SOURCE.with_name(STYLE).read_text("utf8")
     return template, hashlib.sha256((template + "\n" + style).encode()).hexdigest()
 
@@ -250,7 +279,7 @@ def artwork(key, puml):
         require(path is not None, "缺少布局，请运行 tools/render_rule_diagrams.py")
     data = json.loads(path.read_text("utf8"))
     require(data["digest"] == digest, "图形已过期，请运行 tools/render_rule_diagrams.py")
-    target = re.search(r">= (\d+)", puml)[1]
+    target = re.search(r">=? (\d+)", puml)[1]
     parts = []
     for theme in ("light", "dark"):
         bounds, shapes = data["images"][theme]
@@ -283,9 +312,16 @@ def render(rule):
         return (f'<details class="rl-code" open><summary>{name}</summary>'
                 f'<pre><code class="language-{lang}">{html.escape(source)}</code></pre></details>')
 
+    history = ""
+    if "timeline" in rule:
+        rows = []
+        for case, events in rule["timeline"]["cases"].items():
+            sequence = " → ".join(f"12 月 {day} 日{state}" for day, state in events)
+            rows.append(f"<li>案件 {case} · {sequence}</li>")
+        history = '<ul class="rl-history">' + "".join(rows) + "</ul>"
     return f"""<section id="lab-{key}" class="rule-lab" data-rule="{payload}" aria-label="{title}">
 <strong>{title} · 模拟教学</strong>
-<p>{html.escape(rule["intro"])}</p>
+<p>{html.escape(rule["intro"])}</p>{history}
 <div class="rule-tree"><ul>{tree}</ul></div>
 {block("lisp", "规则定义 · Lisp", lisp)}
 <figure class="rl-figure"><figcaption>规则结构 · PlantUML</figcaption>{artwork(key, puml)}</figure>

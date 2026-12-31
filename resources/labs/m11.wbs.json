@@ -1,0 +1,519 @@
+{
+ "digest": "eee6ce54b60a7adc86f55e501c9a8096d703b5c1fcbd7fa17abc5ba3762dc8f3",
+ "images": {
+  "light": [
+   "0 0 416 221",
+   [
+    [
+     "rect",
+     {
+      "fill": "#FAF8F3",
+      "height": "221.6667",
+      "style": "stroke:none;stroke-width:1.6667;",
+      "width": "416.6667",
+      "x": "0",
+      "y": "0"
+     },
+     ""
+    ],
+    [
+     "line",
+     {
+      "style": "stroke:#4B4570;stroke-width:1.6667;",
+      "x1": "97.8672",
+      "x2": "97.8672",
+      "y1": "102.2935",
+      "y2": "135.6269"
+     },
+     ""
+    ],
+    [
+     "rect",
+     {
+      "fill": "#F1EEE6",
+      "height": "55.6269",
+      "rx": "8.3333",
+      "ry": "8.3333",
+      "style": "stroke:#211551;stroke-width:1.6667;",
+      "width": "169.0677",
+      "x": "13.3333",
+      "y": "135.6269"
+     },
+     ""
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "80.0006",
+      "x": "26.6667",
+      "y": "172.1604"
+     },
+     "案件未结"
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "4.54",
+      "x": "106.6673",
+      "y": "172.1604"
+     },
+     " "
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "11.8001",
+      "x": "111.2073",
+      "y": "172.1604"
+     },
+     "="
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "4.54",
+      "x": "123.0074",
+      "y": "172.1604"
+     },
+     " "
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "41.5203",
+      "x": "127.5474",
+      "y": "172.1604"
+     },
+     "true"
+    ],
+    [
+     "line",
+     {
+      "style": "stroke:#4B4570;stroke-width:1.6667;",
+      "x1": "309.0083",
+      "x2": "309.0083",
+      "y1": "102.2935",
+      "y2": "135.6269"
+     },
+     ""
+    ],
+    [
+     "rect",
+     {
+      "fill": "#F1EEE6",
+      "height": "55.6269",
+      "rx": "8.3333",
+      "ry": "8.3333",
+      "style": "stroke:#211551;stroke-width:1.6667;",
+      "width": "186.5478",
+      "x": "215.7344",
+      "y": "135.6269"
+     },
+     ""
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "80.0006",
+      "x": "229.0677",
+      "y": "172.1604"
+     },
+     "已过天数"
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "4.54",
+      "x": "309.0683",
+      "y": "172.1604"
+     },
+     " "
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "11.8001",
+      "x": "313.6083",
+      "y": "172.1604"
+     },
+     ">"
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "4.54",
+      "x": "325.4084",
+      "y": "172.1604"
+     },
+     " "
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "59.0004",
+      "x": "329.9484",
+      "y": "172.1604"
+     },
+     "50000"
+    ],
+    [
+     "line",
+     {
+      "style": "stroke:#4B4570;stroke-width:1.6667;",
+      "x1": "97.8672",
+      "x2": "309.0083",
+      "y1": "102.2935",
+      "y2": "102.2935"
+     },
+     ""
+    ],
+    [
+     "rect",
+     {
+      "fill": "#211551",
+      "height": "55.6269",
+      "rx": "8.3333",
+      "ry": "8.3333",
+      "style": "stroke:#211551;stroke-width:1.6667;",
+      "width": "150",
+      "x": "128.4377",
+      "y": "13.3333"
+     },
+     ""
+    ],
+    [
+     "text",
+     {
+      "fill": "#FFFFFF",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "42.0803",
+      "x": "141.771",
+      "y": "49.8668"
+     },
+     "AND"
+    ],
+    [
+     "line",
+     {
+      "style": "stroke:#4B4570;stroke-width:1.6667;",
+      "x1": "203.4377",
+      "x2": "203.4377",
+      "y1": "68.9602",
+      "y2": "102.2935"
+     },
+     ""
+    ]
+   ]
+  ],
+  "dark": [
+   "0 0 416 221",
+   [
+    [
+     "rect",
+     {
+      "fill": "#13111F",
+      "height": "221.6667",
+      "style": "stroke:none;stroke-width:1.6667;",
+      "width": "416.6667",
+      "x": "0",
+      "y": "0"
+     },
+     ""
+    ],
+    [
+     "line",
+     {
+      "style": "stroke:#A8A2DA;stroke-width:1.6667;",
+      "x1": "97.8672",
+      "x2": "97.8672",
+      "y1": "102.2935",
+      "y2": "135.6269"
+     },
+     ""
+    ],
+    [
+     "rect",
+     {
+      "fill": "#26224A",
+      "height": "55.6269",
+      "rx": "8.3333",
+      "ry": "8.3333",
+      "style": "stroke:#8E84F0;stroke-width:1.6667;",
+      "width": "169.0677",
+      "x": "13.3333",
+      "y": "135.6269"
+     },
+     ""
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "80.0006",
+      "x": "26.6667",
+      "y": "172.1604"
+     },
+     "案件未结"
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "4.54",
+      "x": "106.6673",
+      "y": "172.1604"
+     },
+     " "
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "11.8001",
+      "x": "111.2073",
+      "y": "172.1604"
+     },
+     "="
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "4.54",
+      "x": "123.0074",
+      "y": "172.1604"
+     },
+     " "
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "41.5203",
+      "x": "127.5474",
+      "y": "172.1604"
+     },
+     "true"
+    ],
+    [
+     "line",
+     {
+      "style": "stroke:#A8A2DA;stroke-width:1.6667;",
+      "x1": "309.0083",
+      "x2": "309.0083",
+      "y1": "102.2935",
+      "y2": "135.6269"
+     },
+     ""
+    ],
+    [
+     "rect",
+     {
+      "fill": "#26224A",
+      "height": "55.6269",
+      "rx": "8.3333",
+      "ry": "8.3333",
+      "style": "stroke:#8E84F0;stroke-width:1.6667;",
+      "width": "186.5478",
+      "x": "215.7344",
+      "y": "135.6269"
+     },
+     ""
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "80.0006",
+      "x": "229.0677",
+      "y": "172.1604"
+     },
+     "已过天数"
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "4.54",
+      "x": "309.0683",
+      "y": "172.1604"
+     },
+     " "
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "11.8001",
+      "x": "313.6083",
+      "y": "172.1604"
+     },
+     ">"
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "4.54",
+      "x": "325.4084",
+      "y": "172.1604"
+     },
+     " "
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "59.0004",
+      "x": "329.9484",
+      "y": "172.1604"
+     },
+     "50000"
+    ],
+    [
+     "line",
+     {
+      "style": "stroke:#A8A2DA;stroke-width:1.6667;",
+      "x1": "97.8672",
+      "x2": "309.0083",
+      "y1": "102.2935",
+      "y2": "102.2935"
+     },
+     ""
+    ],
+    [
+     "rect",
+     {
+      "fill": "#8E84F0",
+      "height": "55.6269",
+      "rx": "8.3333",
+      "ry": "8.3333",
+      "style": "stroke:#8E84F0;stroke-width:1.6667;",
+      "width": "150",
+      "x": "128.4377",
+      "y": "13.3333"
+     },
+     ""
+    ],
+    [
+     "text",
+     {
+      "fill": "#13111F",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "42.0803",
+      "x": "141.771",
+      "y": "49.8668"
+     },
+     "AND"
+    ],
+    [
+     "line",
+     {
+      "style": "stroke:#A8A2DA;stroke-width:1.6667;",
+      "x1": "203.4377",
+      "x2": "203.4377",
+      "y1": "68.9602",
+      "y2": "102.2935"
+     },
+     ""
+    ]
+   ]
+  ]
+ }
+}

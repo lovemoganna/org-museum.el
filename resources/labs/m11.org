@@ -1,0 +1,26 @@
+#+TITLE: 案件超时未结
+#+VERSION: 1
+#+INTRO: M11 · 观察日取当天结束，开启当天算第 0 天。只有超过阈值才算超时。试把观察日移到 12 月 8 日，再向后推一天。
+#+OBSERVE: 10
+
+#+NAME: events
+| 案件 | 十二月日期 | 状态 |
+| A | 1 | 开启 |
+| B | 1 | 开启 |
+| B | 2 | 结案 |
+| B | 9 | 假设重开 |
+
+#+begin_src lisp :eval never
+(案件超时未结
+  (AND
+    (= 案件未结 true)
+    (> 已过天数 7)))
+#+end_src
+
+#+NAME: checks
+| pending | days | 预期 |
+| true | T | false |
+| true | T+1 | true |
+| false | T+1 | false |
+| true | unknown | unknown |
+| unknown | unknown | unknown |

@@ -51,3 +51,7 @@
 [data-theme=dark] .rule-lab .hljs-number {color:#ffc185}
 [data-theme=dark] .rule-lab .hljs-meta {color:#9accff}
 [data-theme=dark] .rule-lab .hljs-string {color:#85e0c6}
+
+.rule-lab .rl-history {font-size:.91em;margin:1em 0}
+.rule-lab div.rl-history {border-top:1px solid var(--rl-line);padding-top:.5em}
+.rule-lab .rl-history [aria-current] {color:var(--rl-ink);font-weight:650}

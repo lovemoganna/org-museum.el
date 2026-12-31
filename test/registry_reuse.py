@@ -46,12 +46,12 @@ def run(root):
     assert declaration.strip() == "#+MUSEUM_RULE: lesson"
     sys.path.insert(0, str(root / "tools"))
     import museum_pipeline as publisher
-    rule = publisher.metadata(declaration)["_rule"][1]
+    rule = publisher.metadata(declaration)["_rules"][0][1]
     site = root / "site"
     assets = site / "resources/labs"
     assets.mkdir(parents=True)
     (site / "index.html").write_text('<html><head><meta charset="utf-8"></head>'
-                                     '<body><p>MuseumRuleSlotV1</p></body></html>', encoding="utf8")
+                                     '<body><p>MuseumRuleSlotV1lesson</p></body></html>', encoding="utf8")
     publisher.inject_rule(site, {"href":"index.html"}, assets, root, rule)
     with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(site))) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()

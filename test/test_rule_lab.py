@@ -103,16 +103,34 @@ class Rules(unittest.TestCase):
         high = original.replace("金额 100", "金额 500")
         outside = original.replace("| true | T+1 | true |", "| true | 50000 | true |")
         for example in [low, high, outside]:
-            with self.assertRaisesRegex(ValueError, "反例的金额超出教学范围"):
+            with self.assertRaisesRegex(ValueError, "反例的数值超出教学范围"):
                 lab.compile_rule(example, "m10")
         low = low.replace("| true | T-1 | false |", "| true | 0 | true |").replace("T-1", "T")
         lab.compile_rule(low, "m10")
         lab.compile_rule(high.replace("T+1", "T"), "m10")
 
+    def test_history_validation(self):
+        source = lab.SOURCE.with_name("m11.org").read_text("utf8")
+        self.assertEqual(lab.compile_rule(source, "m11")["timeline"]["observe"], 10)
+        for a, b in [("B | 2", "B | 1"), ("B | 2", "B | 32"),
+                     ("B | 2", "C | 2"), ("B | 9", "B | 1"),
+                     ("假设重开", "关闭"), ("OBSERVE: 10", "OBSERVE: 0"),
+                     ("已过天数 7", "已过天数 31"), ("> 已过", ">= 已过"),
+                     ("案件未结 true", "案件未结 false")]:
+            with self.subTest(change=b), self.assertRaises(ValueError):
+                lab.compile_rule(source.replace(a,b), "m11")
+
+    def test_two_rules(self):
+        text = "#+MUSEUM_RULE: m10\n\n#+MUSEUM_RULE: m11"
+        refs = pipeline.metadata(text)["_rules"]
+        self.assertEqual([(i,r["key"]) for i,r in refs], [(0,"m10"), (2,"m11")])
+        with self.assertRaises(pipeline.Invalid):
+            pipeline.metadata(text + "\n\n#+MUSEUM_RULE: m10")
+
     def test_opt_in(self):
         tag = "#+MUSEUM_RULE: withdrawal"
-        self.assertNotIn("_rule", pipeline.metadata("#+begin_src org\n"+tag+"\n#+end_src"))
-        self.assertIn("_rule", pipeline.metadata(tag))
+        self.assertNotIn("_rules", pipeline.metadata("#+begin_src org\n"+tag+"\n#+end_src"))
+        self.assertIn("_rules", pipeline.metadata(tag))
         for bad in [tag+"\n"+tag, tag+"../", tag+" extra"]:
             with self.assertRaises(pipeline.Invalid):
                 pipeline.metadata(bad)
