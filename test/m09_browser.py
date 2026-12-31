@@ -61,7 +61,7 @@ def check(url, source):
         assert box.locator('.gl-match strong').all_text_contents() == ['A — B']
         inputs.nth(2).select_option('D1')
         assert box.locator('.gl-match').count() == 3
-        box.screenshot(path='m09-counter.png')
+        box.screenshot(timeout=120000, path='m09-counter.png')
         plain = browser.new_page(java_script_enabled=False)
         plain.goto(url, wait_until='domcontentloaded', timeout=90000)
         assert 'A/D1重复' in plain.locator('#text-m09').inner_text()
