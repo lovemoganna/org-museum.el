@@ -127,6 +127,25 @@ class Rules(unittest.TestCase):
         with self.assertRaises(pipeline.Invalid):
             pipeline.metadata(text + "\n\n#+MUSEUM_RULE: m10")
 
+    def test_sequence_binds_article(self):
+        source = """* M08
+- 按什么规则计算：每笔提现匹配最近严格更早同账户同币种充值；时间差≤30分钟。
+- 拿这组数据测试：D1/A/USDT/10:00; W1/10:30; W2/10:31。
+- 应得到：W1命中；W2不命中。
+
+#+MUSEUM_RULE: m08
+"""
+        read = lambda text: pipeline.metadata(text)["_rules"][0][1]
+        rule = read(source)
+        self.assertEqual(rule["sequence"], dict(account="A", currency="USDT", deposit=600, withdrawals=[630,631]))
+        self.assertIn("&lt;= 最近充值间隔 30", lab.render(rule))
+        for a, b in [("同账户","不同账户"), ("最近严格更早","最早"), ("D1/A","D1/AA"), ("10:31","10:29"), ("10:00","24:00"),
+                     ("10:30","10:00"), ("30分钟","31分钟"), ("W1命中","W1不命中"),
+                     ("W2/10:31", "W2/10:60"), ("#+MUSEUM_RULE:", "* 其它标题\n\n#+MUSEUM_RULE:")]:
+            with self.subTest(change=b), self.assertRaises(pipeline.Invalid):
+                read(source.replace(a,b))
+        self.assertEqual(read(source.replace("10:31","10:00"))["sequence"]["withdrawals"][1], 600)
+
     def test_opt_in(self):
         tag = "#+MUSEUM_RULE: withdrawal"
         self.assertNotIn("_rules", pipeline.metadata("#+begin_src org\n"+tag+"\n#+end_src"))

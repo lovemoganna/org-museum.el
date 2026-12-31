@@ -1,0 +1,17 @@
+#+TITLE: 充值后快速提现
+#+VERSION: 1
+#+INTRO: M08 · 同日 UTC，先找最近的前序充值，再比较时间差。试追加同账户、同币种的 D2，观察同一分钟的提现能否匹配它。时序关联不能证明资金来源。
+
+#+begin_src lisp :eval never
+(充值后快速提现
+  (AND
+    (= 存在前序充值 true)
+    (<= 最近充值间隔 30)))
+#+end_src
+
+#+NAME: checks
+| matched | minutes | 预期 |
+| true | T | true |
+| true | T+1 | false |
+| false | unknown | false |
+| unknown | unknown | unknown |

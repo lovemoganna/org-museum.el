@@ -28,7 +28,7 @@ with sync_playwright() as pw:
     totals = lab.locator('.rule-tree > span')
     assert totals.inner_text() == '共 2 笔流入，合计 50 USDT。'
     assert page.locator('script[src$="/rule.js"]').count() == 1
-    assert page.locator('.rule-lab').count() == 3
+    assert page.locator('.rule-lab').count() == 4
     lab.get_by_text('后移 1 分钟').click()
     assert totals.inner_text() == '共 2 笔流入，合计 70 USDT。'
     lab.get_by_text('重置').click()
@@ -86,5 +86,5 @@ with sync_playwright() as pw:
     assert plain.locator('#lab-m07 .rule-tree li').count()==3
     assert '09:59/+10' in plain.locator('body').inner_text()
     assert not errors, errors
-    print('PASS 288 DuckDB comparisons, time boundaries, signed edits, invalid, unknown, three labs, themes and no JS')
+    print('PASS 288 DuckDB comparisons, time boundaries, signed edits, invalid, unknown, four labs, themes and no JS')
     browser.close()

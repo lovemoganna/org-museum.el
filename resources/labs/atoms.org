@@ -10,6 +10,7 @@
 | event | 事件 | 事件×规则版本 | 事件发生时 | 固定教学版本 V1，事件币种与规则币种匹配后才比较金额 |
 | lifecycle | 案件 | 每案一行 | 观察日结束 | 仅使用同案截至观察日的最后状态，重开须指定计时口径 |
 | inflow | 账户 | 账户×币种×窗口 | 同日 UTC 左闭右开 | 同一账户同一币种，按交易计数，仅统计正数 |
+| sequence | 提现 | 每笔提现 | 同日 UTC，精确到分钟 | 同一账户和币种，取严格早于提现的最近充值 |
 
 #+NAME: atoms
 | 范围 | ID | 原子 | 类型 | 单位 | 来源 | 定义 | 前置条件 |
@@ -23,6 +24,8 @@
 | lifecycle | days | 已过天数 | int | 天 | M11 · Case 与 StatusEvent | 观察日减计时起点的自然日差，起始日为零 | pending |
 | inflow | amount | 窗口流入总额 | int | USDT | M07 · Transaction | 窗口内正数交易之和，空集为零 | - |
 | inflow | count | 窗口流入笔数 | int | 笔 | M07 · Transaction | 按交易逐笔计数，不按时间去重 | - |
+| sequence | matched | 存在前序充值 | bool | - | M08 · Event | 同账户同币种且严格早于提现，时间相同不匹配 | - |
+| sequence | minutes | 最近充值间隔 | int | 分钟 | M08 · Event | 提现时刻减最近合格充值时刻，并列时间保留全部候选 | matched |
 
 #+NAME: rules
 | 规则 | 范围 | 标题 | 上限 |
@@ -30,3 +33,4 @@
 | m10 | event | 事件金额阈值 | 500 |
 | m11 | lifecycle | 案件超时未结 | 30 |
 | m07 | inflow | 窗口流入组合判断 | 500 |
+| m08 | sequence | 充值后快速提现 | 120 |

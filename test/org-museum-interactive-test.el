@@ -614,3 +614,13 @@
     (forward-line -1)
     (org-museum-rule)
     (should (looking-at-p "#\\+MUSEUM_RULE: m07"))))
+
+(ert-deftest museum-rule-m08-binding ()
+  (with-temp-buffer
+    (org-mode)
+    (should-error (org-museum-rule "m08") :type 'user-error)
+    (insert "* M08\n- 按什么规则计算：每笔提现匹配最近严格更早同账户同币种充值；时间差≤30分钟。\n- 拿这组数据测试：D1/A/USDT/10:00; W1/10:30; W2/10:31。\n- 应得到：W1命中；W2不命中。\n\n")
+    (org-museum-rule "m08")
+    (forward-line -1)
+    (org-museum-rule)
+    (should (looking-at-p "#\\+MUSEUM_RULE: m08"))))

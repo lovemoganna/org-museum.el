@@ -6,9 +6,10 @@ export function evaluate(node, trace = new Map()) {
     case 'AND': result = xs.includes(false) ? false : xs.includes(null) ? null : true; break
     case 'OR': result = xs.includes(true) ? true : xs.includes(null) ? null : false; break
     case 'NOT': result = xs[0] === null ? null : !xs[0]; break
-    case '=': case '>': case '>=':
+    case '=': case '>': case '<=': case '>=':
       result = node.value === null || (node.requires && trace.get(node.requires) !== true) ? null :
-        node.op === '=' ? node.value === node.target : node.op === '>' ? node.value > node.target : node.value >= node.target
+        node.op === '=' ? node.value === node.target : node.op === '<=' ? node.value <= node.target :
+        node.op === '>' ? node.value > node.target : node.value >= node.target
       break
     default: throw Error('未登记运算符')
   }
@@ -28,7 +29,7 @@ const display = x => typeof x === 'number' ? x.toLocaleString('en-US') : state(x
 // Tokenize only the generated subset. Keep the source as copyable plain text.
 function highlight(code, source) {
   if (code.dataset.ready && code.textContent === source) return
-  const tokens = /(@(?:start|end)wbs|!include|style-ink-and-signal\.puml|\b(?:AND|NOT|OR)\b|\b(?:true|false)\b|\d+|>=?|=|[()]|\*+)/gu
+  const tokens = /(@(?:start|end)wbs|!include|style-ink-and-signal\.puml|\b(?:AND|NOT|OR)\b|\b(?:true|false)\b|\d+|[<>]=?|=|[()]|\*+)/gu
   const fragment = document.createDocumentFragment()
   source.split(tokens).forEach((word, i) => {
     if (i % 2 === 0) fragment.append(word)
@@ -201,9 +202,103 @@ function flowControls(controls, data, draw) {
   }
 }
 
+// A withdrawal does not consume the deposit. All co-latest candidates are shown.
+export function nearestDeposit(deposits, withdrawal) {
+  const candidates = deposits.filter(d =>
+    d.account === withdrawal.account && d.currency === withdrawal.currency)
+  if (withdrawal.time === null) {
+    return {matched:null, minutes:null, ids:[]}
+  }
+  const prior = candidates.filter(d => d.time !== null && d.time < withdrawal.time)
+  if (candidates.some(d => d.time === null)) {
+    return {matched:prior.length ? true : null, minutes:null, ids:[]}
+  }
+  if (!prior.length) return {matched:false, minutes:null, ids:[]}
+  const last = Math.max(...prior.map(d => d.time))
+  return {matched:true, minutes:withdrawal.time - last,
+    ids:prior.filter(d => d.time === last).map(d => d.id)}
+}
+
+function sequenceControls(controls, data, draw) {
+  const {account, currency} = data
+  const select = (name, values) => {
+    const label = el('label', name, 'rl-line')
+    const input = el('select')
+    input.setAttribute('aria-label', name)
+    values.forEach(value => input.add(new Option(value,value)))
+    input.onchange = () => draw(name + ' → ' + input.value)
+    label.append(input)
+    controls.append(label)
+    return input
+  }
+  const field = (name, time) => {
+    const label = el('label', name, 'rl-line')
+    const input = el('input')
+    input.type = 'time'
+    input.value = clockLabel(time)
+    input.oninput = () => draw(name + ' → ' + (input.value || '未知'))
+    label.append(input)
+    controls.append(label)
+    return input
+  }
+  controls.append(el('small', '账户 ' + account + ' · ' + currency + ' · 清空时刻表示未知'))
+  const first = field('D1 充值', data.deposit)
+  const withdrawals = data.withdrawals.map((time,i) => field('W' + (i+1) + ' 提现', time))
+  const scenario = select('追加充值 D2', ['不追加','同账户同币种','其他账户','其他币种'])
+  const extra = field('D2 充值', data.withdrawals[0])
+  const chosen = select('查看判断', ['W1','W2'])
+  const summary = el('div', undefined, 'rl-history')
+  controls.append(summary)
+  const minute = input => input.value ? input.valueAsNumber / 60000 : null
+  return (root, threshold, invalid) => {
+    extra.disabled = scenario.selectedIndex === 0
+    summary.hidden = !!invalid
+    if (invalid) return
+    const deposits = [{id:'D1',account,currency,time:minute(first)}]
+    if (!extra.disabled) deposits.push({id:'D2',time:minute(extra),
+      account:scenario.selectedIndex === 2 ? null : account,
+      currency:scenario.selectedIndex === 3 ? null : currency})
+    summary.replaceChildren()
+    let focus, explanation
+    withdrawals.forEach((input,i) => {
+      const time = minute(input)
+      const match = nearestDeposit(deposits, {time,account,currency})
+      root.children[0].value = match.matched
+      threshold.value = match.minutes
+      const hit = evaluate(root)
+      const row = el('div', undefined, 'rl-line')
+      const id = 'W' + (i+1)
+      row.dataset.withdrawal = id
+      const value = match.matched === null ? '时刻缺失' : !match.matched ? '无前序充值' :
+        match.minutes === null ? '存在前序充值，最近一笔待定' :
+        match.ids.join('、') + ' · ' + match.minutes + ' 分钟'
+      row.append(el('span', id + ' ← ' + value), el('b', hit === null ? '未知' : hit ? '命中' : '未命中'))
+      if (chosen.value === id) {
+        row.setAttribute('aria-current','true')
+        focus = match
+        const notes = deposits.map(d => {
+          if (d.account !== account) return d.id + ' 账户不同'
+          if (d.currency !== currency) return d.id + ' 币种不同'
+          if (d.time === null || time === null) return d.id + ' 无法确定先后'
+          if (d.time === time) return d.id + ' 同刻排除'
+          if (d.time > time) return d.id + ' 晚于提现'
+          if (match.minutes === null) return d.id + ' 在提现前，最近一笔待定'
+          if (!match.ids.includes(d.id)) return d.id + ' 更早，未选中'
+          return d.id + (match.ids.length > 1 ? ' 并列最近' : ' 最近') + '，相隔 ' + match.minutes + ' 分钟'
+        })
+        explanation = id + ' · ' + notes.join('。') + '。'
+      }
+      summary.append(row)
+    })
+    root.children[0].value = focus.matched
+    threshold.value = focus.minutes
+    return explanation
+  }
+}
+
 function mount(section) {
   const original = section.cloneNode(true)
-  const {title, root, scope, maximum, timeline, window:flow} = JSON.parse(section.dataset.rule)
+  const {title, root, scope, maximum, timeline, sequence, window:flow} = JSON.parse(section.dataset.rule)
   const tree = section.querySelector('.rule-tree')
   const [lisp, plantuml] = section.querySelectorAll('.rl-code code')
   copyControl(lisp)
@@ -224,6 +319,7 @@ function mount(section) {
   const definitions = el('details')
   definitions.append(el('summary', '特征来源与适用范围'), el('p', scope.join(' · ') + '。历史不完整时标记未知。'))
   const updateCases = timeline && caseControls(controls, timeline, draw)
+  const updateSequence = sequence && sequenceControls(controls, sequence, draw)
   const updateFlow = flow && flowControls(controls, flow, draw)
   let previous = new Map()
   function draw(message) {
@@ -231,11 +327,12 @@ function mount(section) {
     tree.hidden = !!invalid
     if (timeline) controls.querySelector('.rl-history').hidden = !!invalid
     section.querySelectorAll(':scope > details, :scope > figure').forEach(d => d.hidden = !!invalid)
+    const match = updateSequence && updateSequence(root, amount, invalid)
     const totals = updateFlow && updateFlow(root, invalid)
     if (invalid) {
       basis.textContent = ''
       result.textContent = '暂停判断'
-      reason.textContent = flow ? '交易须为 ±50000 以内的整数，金额门槛为 1–500，笔数门槛为 1–16。' : '请填写 0 至 ' + maximum + ' 的整数。' + (timeline ? '' : '清空金额表示未知。')
+      reason.textContent = flow ? '交易须为 ±50000 以内的整数，金额门槛为 1–500，笔数门槛为 1–16。' : '请填写 0 至 ' + maximum + ' 的整数。' + (timeline || sequence ? '' : '清空金额表示未知。')
       return
     }
     const context = updateCases && updateCases(root, amount)
@@ -267,7 +364,7 @@ function mount(section) {
       })
       return relevant.flatMap(evidence)
     }
-    basis.textContent = totals || context || (amount.requires && trace.get(amount.requires) !== true
+    basis.textContent = match || totals || context || (amount.requires && trace.get(amount.requires) !== true
       ? (trace.get(amount.requires) === false ? '币种不一致，跳过金额比较。' : '币种未知，暂不能比较金额。')
       : evidence(root).join('，') + '。')
     reason.textContent = message ? message + '。' + (changes.join('，') || '各节点判断未变。') :
@@ -283,7 +380,7 @@ function mount(section) {
     section.querySelectorAll('[data-threshold]').forEach(t => { t.textContent = amount.target })
   }
   function predicate(n) {
-    return n.name + ' ' + (n.op === '>=' ? '≥' : n.op) + ' ' + display(n.target) + (n.kind === 'int' ? ' ' + n.unit : '')
+    return n.name + ' ' + (n.op === '>=' ? '≥' : n.op === '<=' ? '≤' : n.op) + ' ' + display(n.target) + (n.kind === 'int' ? ' ' + n.unit : '')
   }
   function diagram(n, level) {
     return level + ' ' + (n.children ? n.op + n.children.map(c => '\n' + diagram(c, level + '*')).join('') :
@@ -313,7 +410,7 @@ function mount(section) {
         caption.textContent = predicate(n)
         draw((key === 'target' ? '阈值' : n.name) + ' ' + display(before) + ' → ' + display(value))
       }
-      if (timeline && n.kind === 'bool') return box
+      if ((timeline || sequence) && n.kind === 'bool') return box
       if (n.kind === 'bool') {
         const label = el('label', n.name, 'rl-line')
         const select = el('select')
@@ -325,7 +422,7 @@ function mount(section) {
         controls.append(label)
       } else {
         if (n.id !== "count") amount = n
-        for (const key of timeline || flow ? ['target'] : ['value','target']) {
+        for (const key of timeline || sequence || flow ? ['target'] : ['value','target']) {
           const name = flow ? (n.id === 'count' ? '笔数门槛' : '金额门槛') : key === 'value' ? n.name : '规则阈值'
           const label = el('label', name + ' · ' + n.unit, 'rl-line')
           const input = el('input')
@@ -358,7 +455,7 @@ function mount(section) {
           label.append(input)
           controls.append(label, slider)
         }
-        if (!timeline && !flow) controls.append(el('small', '0–' + display(maximum) + ' · 清空金额表示未知'))
+        if (!timeline && !flow && !sequence) controls.append(el('small', '0–' + display(maximum) + ' · 清空金额表示未知'))
       }
     }
     return box

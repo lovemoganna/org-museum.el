@@ -766,7 +766,7 @@ def metadata(text: str):
                 try:
                     module = rule_lab_module()
                     rule = module.load(value)
-                    rules.append((index, module.bind_window(rule, "\n".join(section))))
+                    rules.append((index, module.bind_example(rule, "\n".join(section))))
                 except ValueError as exc:
                     raise Invalid(f"第 {index+1} 行：{exc}") from exc
                 continue

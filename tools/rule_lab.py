@@ -70,7 +70,7 @@ def registry():
     for group, key, name, kind, unit, origin, meaning, guard in data["atoms"][1:]:
         require(group in scopes and IDENTIFIER.fullmatch(key) and key not in atoms[group], "范围或原子 ID 无效")
         require(NAME.fullmatch(name) and all(a["name"] != name for a in atoms[group].values()), "原子名称无效或重复")
-        require((kind, unit) == {"amount": ("int", "USDT"), "days": ("int", "天"), "count": ("int", "笔")}.get(key, ("bool", "-")), "类型或单位错误")
+        require((kind, unit) == {"amount": ("int", "USDT"), "days": ("int", "天"), "count": ("int", "笔"), "minutes": ("int", "分钟")}.get(key, ("bool", "-")), "类型或单位错误")
         atom = dict(id=key, name=name, kind=kind, unit=unit, origin=origin, meaning=meaning)
         if guard != "-":
             require(kind == "int" and guard != key, "无效前置条件")
@@ -114,9 +114,13 @@ def compile_rule(source, ref="withdrawal", *, catalog=None):
     require(header(source, "VERSION") == "1" and header(source, "TITLE") == title, "名称或版本不支持")
     intro = header(source, "INTRO")
     timeline = None
-    metric = "days" if "days" in roles else "amount"
+    sequence = "minutes" in roles
+    metric = "minutes" if sequence else "days" if "days" in roles else "amount"
     combined = "count" in roles
-    if combined:
+    if sequence:
+        data = tables(source, ("checks",))
+        keys, samples = ["matched", "minutes"], ["unknown", "unknown"]
+    elif combined:
         data = tables(source, ("checks",))
         keys, samples = ["amount", "count"], ["unknown", "unknown"]
     elif metric == "days":
@@ -166,7 +170,7 @@ def compile_rule(source, ref="withdrawal", *, catalog=None):
             require(name in atoms and name not in used, "未登记或重复引用 " + name)
             used.add(name)
             atom = atoms[name]
-            require(op == ({"days": ">", "amount": ">=", "count": ">="}.get(atom["id"], "=")), f"{name} 不支持 {op}")
+            require(op == ({"days": ">", "amount": ">=", "count": ">=", "minutes": "<="}.get(atom["id"], "=")), f"{name} 不支持 {op}")
             node = dict(op=op, target=literal(take(), atom["kind"]), **atom)
         take(")")
         return node
@@ -196,6 +200,8 @@ def compile_rule(source, ref="withdrawal", *, catalog=None):
         actual = facts[node["id"]]
         if actual is None or ("requires" in node and facts[node["requires"]] is not True):
             return None
+        if op == "<=":
+            return actual <= node["target"]
         if op == ">":
             return actual > node["target"]
         return actual == node["target"] if op == "=" else actual >= node["target"]
@@ -230,20 +236,38 @@ def compile_rule(source, ref="withdrawal", *, catalog=None):
             require(facts["count"] is None or facts["count"] <= 16, "反例笔数超过上限")
         expected = None if row[-1] == "unknown" else literal(row[-1], "bool")
         require(check(root, facts) is expected, f"第 {number} 组教学反例不通过")
-    neighbor = "T+1" if (timeline and limit < maximum) or not limit else "T-1"
+    neighbor = "T+1" if ((timeline or sequence) and limit < maximum) or not limit else "T-1"
     require({row[-1] for row in cases} == {"true", "false", "unknown"}
             and {"T", neighbor} <= {row[keys.index(metric)] for row in cases}, "缺少三态或阈值边界反例")
     rule = dict(v=1, title=title, scope=scope, root=root, key=ref, intro=intro, maximum=maximum)
     if combined:
         require({"N", "N-1"} <= {row[1] for row in cases}, "缺少笔数边界反例")
         rule["window"] = None
+    if sequence:
+        rule["sequence"] = None
     if timeline:
         rule["timeline"] = timeline
     return rule
 
 
-def bind_window(rule, section):
-    """Read only the literal, signed time/amount example in this Org heading."""
+def bind_example(rule, section):
+    """Read only literal teaching data in the current Org heading."""
+    if "sequence" in rule:
+        rows = re.findall(r"^- 拿这组数据测试：D1/([A-Z])/([A-Z]{2,8})/([0-9:]+); *W1/([0-9:]+); *W2/([0-9:]+)。\n- 应得到：W1(不?命中)；W2(不?命中)。$", section, re.M)
+        require(len(rows) == 1, "同一标题下须有一组 M08 充值、提现时刻和预期判断")
+        account, currency, deposit, first, second, expected1, expected2 = rows[0]
+        def minute(raw):
+            require(re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", raw), "M08 时刻应为 HH:MM")
+            return int(raw[:2])*60 + int(raw[3:])
+        limit = rule["root"]["children"][1]["target"]
+        declared = re.findall(r"^- 按什么规则计算：每笔提现匹配最近严格更早同账户同币种充值；时间差≤([0-9]+)分钟。$", section, re.M)
+        require(declared == [str(limit)], "M08 原文与规则的分钟阈值不一致")
+        for number, (time, expected) in enumerate(((first,expected1),(second,expected2)), 1):
+            require((0 < minute(time)-minute(deposit) <= limit) == (expected == "命中"),
+                    f"W{number} 的预期判断与样本不符")
+        rule["sequence"] = dict(account=account, currency=currency, deposit=minute(deposit),
+                                withdrawals=[minute(first), minute(second)])
+        return rule
     if "window" not in rule:
         return rule
     matches = re.findall(r"^- 拿这组数据测试：([^；\n]+)；窗口([0-9]{1,2})至([0-9]{1,2})点。\n- 应得到：([0-9]{1,6})。$", section, re.M)
@@ -302,7 +326,7 @@ STYLE = "style-ink-and-signal.puml"
 def layout(puml):
     # Reserve five digits so changing a teaching parameter never needs Java.
     slots = iter(("50000", "50001"))
-    template = re.sub(r"(?m)(>=? )\d+$", lambda m: m[1] + next(slots), puml)
+    template = re.sub(r"(?m)([<>]=? )\d+$", lambda m: m[1] + next(slots), puml)
     style = SOURCE.with_name(STYLE).read_text("utf8")
     return template, hashlib.sha256((template + "\n" + style).encode()).hexdigest()
 
@@ -317,7 +341,7 @@ def artwork(key, puml):
         require(path is not None, "缺少布局，请运行 tools/render_rule_diagrams.py")
     data = json.loads(path.read_text("utf8"))
     require(data["digest"] == digest, "图形已过期，请运行 tools/render_rule_diagrams.py")
-    targets = {str(50000+i): value for i, value in enumerate(re.findall(r">=? (\d+)", puml))}
+    targets = {str(50000+i): value for i, value in enumerate(re.findall(r"[<>]=? (\d+)", puml))}
     parts = []
     for theme in ("light", "dark"):
         bounds, shapes = data["images"][theme]
@@ -376,7 +400,7 @@ if __name__ == "__main__":
             print(key + "\t" + title)
     else:
         rule = load(sys.argv[1])
-        if "window" in rule and sys.argv[2:] == ["--article"]:
+        if ("window" in rule or "sequence" in rule) and sys.argv[2:] == ["--article"]:
             from museum_pipeline import metadata
             article = sys.stdin.read() + "\n\n#+MUSEUM_RULE: " + rule["key"] + "\n"
             rule = metadata(article)["_rules"][-1][1]
