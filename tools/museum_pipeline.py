@@ -453,6 +453,34 @@ def sql_dataset(sql):
     return next(iter(groups)) if len(groups) == 1 else None
 
 
+def rule_lab_module():
+    # Also support test runners importing this script by file path.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("rule_lab", Path(__file__).with_name("rule_lab.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def inject_rule(candidate, record, assets, engine, rule):
+    page = candidate / record["href"]
+    doc = page.read_text("utf-8")
+    marker = r"<p>\s*MuseumRuleWithdrawalV1\s*</p>"
+    if len(re.findall(marker, doc)) != 1 or "</head>" not in doc:
+        raise Invalid("org: 规则引用须独立成段 " + record["path"])
+    for name in ("rule.js", "rule.css"):
+        shutil.copyfile(engine / "resources/labs" / name, assets / name)
+    prefix = Path(os.path.relpath(assets, page.parent)).as_posix()
+    head = (f'<link rel="stylesheet" href="{prefix}/rule.css">\n'
+            f'<script type="module" src="{prefix}/rule.js"></script>\n')
+    if 'id="lab-withdrawal"' in doc:
+        raise Invalid("org: lab-withdrawal 已被占用")
+    doc = doc.replace('<span class="museum-org-line">MuseumRuleWithdrawalV1</span>',
+                      '<span class="museum-org-line">#+MUSEUM_RULE: withdrawal</span>')
+    doc = re.sub(marker, lambda _: rule_lab_module().render(rule), doc)
+    page.write_bytes(doc.replace("</head>", head + "</head>", 1).encode("utf-8"))
+
+
 def inject_labs(root, engine, candidate, records):
     # Plain SQL blocks can run even on sites without declared lessons.
     # These files are served locally, never linked or fetched on page load.
@@ -467,6 +495,8 @@ def inject_labs(root, engine, candidate, records):
         if record["status"] != "published":
             continue
         meta = metadata((root / record["path"]).read_text(encoding="utf-8-sig"))
+        if "_rule" in meta:
+            inject_rule(candidate, record, assets, engine, meta["_rule"][1])
         labs = meta.get("_labs", [])
         if not labs:
             continue
@@ -722,6 +752,17 @@ def metadata(text: str):
                 raise Invalid(f"org: active export directive {key} is unsupported")
             if key in headers and key in {"TITLE", "WIKI_ID", "CATEGORY", "DATE", "FILETAGS", "SOURCE", "INGEST_ID"}:
                 raise Invalid(f"org: duplicate {key}")
+            if key == "MUSEUM_RULE":
+                if ((index and lines[index-1].strip()) or
+                        (index+1 < len(lines) and lines[index+1].strip())):
+                    raise Invalid(f"第 {index+1} 行：请在规则引用前后保留空行")
+                if "_rule" in headers or drawer == "properties":
+                    raise Invalid("org: 每篇仅允许一条独立规则引用")
+                try:
+                    headers["_rule"] = (index, rule_lab_module().load(value))
+                except ValueError as exc:
+                    raise Invalid(f"第 {index+1} 行：{exc}") from exc
+                continue
             if key == "MUSEUM_INTERACTIVE":
                 if not value or drawer == "properties":
                     raise Invalid(f"第 {index+1} 行：请在表格正上方填写 #+MUSEUM_INTERACTIVE: average")
@@ -1171,9 +1212,12 @@ def build(root: Path, engine: Path, output: Path, emacs: str):
         for path in (source / "notes").rglob("*.org"):
             rel = path.relative_to(source).as_posix()
             text = path.read_text("utf-8-sig")
-            if "museum_interactive:" in text.lower():
+            if "museum_interactive:" in text.lower() or "museum_rule:" in text.lower():
                 lines = text.splitlines(keepends=True)
-                for unit, index in metadata(text).get("_tables", {}).items():
+                meta = metadata(text)
+                if "_rule" in meta:
+                    lines[meta["_rule"][0]] = "MuseumRuleWithdrawalV1\n"
+                for unit, index in meta.get("_tables", {}).items():
                     # Only mark the isolated export copy. The original table remains readable.
                     indent = re.match(r"[ \t]*", lines[index])[0]
                     lines[index] = ("\n" if not lines[index].strip() else "") + f"{indent}#+ATTR_HTML: :class {unit}\n"

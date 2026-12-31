@@ -954,5 +954,36 @@
         (message "直接修改数字，在声明行按 C-c C-c 复算"))
        (t (user-error "请将光标放在数值列、声明行或空行")))))
 
+(defun org-museum-rule ()
+  "Insert a registered rule on a blank line, or validate an existing reference."
+  (interactive)
+  (unless (derived-mode-p 'org-mode) (user-error "请在 Org 正文使用"))
+  (let* ((case-fold-search t)
+         (existing (save-excursion
+                     (beginning-of-line)
+                     (when (looking-at "[ \t]*#\\+MUSEUM_RULE:[ \t]*\\(.*\\)$")
+                       (string-trim (match-string-no-properties 1)))))
+         (key (or existing "withdrawal"))
+         (script (expand-file-name "rule_lab.py" (file-name-directory org-museum--preview-script))))
+    (unless (or existing (and (not (org-in-block-p '("src" "example" "export")))
+                              (save-excursion (beginning-of-line) (looking-at-p "[ \t]*$"))))
+      (user-error "请在正文空行插入"))
+    (unless existing
+      (save-excursion
+        (goto-char (point-min))
+        (when (re-search-forward "^[ \t]*#\\+MUSEUM_RULE:" nil t)
+          (user-error "本文已有规则引用"))))
+    (with-temp-buffer
+      (let ((coding-system-for-read 'utf-8))
+        (unless (equal 0 (call-process (or (bound-and-true-p org-museum-source-sync-python) "python")
+                                       nil '(t t) nil "-X" "utf8" script key))
+          (user-error "规则校验失败 %s" (car (last (split-string (buffer-string) "\n" t)))))))
+    (unless existing
+      (beginning-of-line)
+      (unless (or (bobp) (save-excursion (forward-line -1) (looking-at-p "[ \t]*$")))
+        (insert "\n"))
+      (insert "#+MUSEUM_RULE: " key "\n"))
+    (message "规则校验通过 %s" key)))
+
 (provide 'org-museum-interactive)
 ;;; org-museum-interactive.el ends here

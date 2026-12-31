@@ -551,3 +551,24 @@
     (goto-char 1)
     (forward-line 4)
     (should-not (org-museum--lab-overlay 'museum-warning))))
+
+(ert-deftest museum-rule-insert-and-check ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "上文\n\n下文")
+    (forward-line -1)
+    (org-museum-rule)
+    (should (equal (buffer-string) "上文\n\n#+MUSEUM_RULE: withdrawal\n\n下文"))
+    (should-error (org-museum-rule) :type 'user-error)
+    (forward-line -1)
+    (org-museum-rule)
+    (end-of-line)
+    (insert " extra")
+    (should-error (org-museum-rule) :type 'user-error)))
+
+(ert-deftest museum-rule-never-in-code ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "#+begin_src org\n\n#+end_src")
+    (forward-line -1)
+    (should-error (org-museum-rule) :type 'user-error)))
