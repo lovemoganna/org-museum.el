@@ -465,7 +465,7 @@ def rule_lab_module():
 def inject_rule(candidate, record, assets, engine, rule):
     page = candidate / record["href"]
     doc = page.read_text("utf-8")
-    marker = r"<p>\s*MuseumRuleWithdrawalV1\s*</p>"
+    marker = r"<p>\s*MuseumRuleSlotV1\s*</p>"
     if len(re.findall(marker, doc)) != 1 or "</head>" not in doc:
         raise Invalid("org: 规则引用须独立成段 " + record["path"])
     for name in ("rule.js", "rule.css"):
@@ -473,10 +473,11 @@ def inject_rule(candidate, record, assets, engine, rule):
     prefix = Path(os.path.relpath(assets, page.parent)).as_posix()
     head = (f'<link rel="stylesheet" href="{prefix}/rule.css">\n'
             f'<script type="module" src="{prefix}/rule.js"></script>\n')
-    if 'id="lab-withdrawal"' in doc:
-        raise Invalid("org: lab-withdrawal 已被占用")
-    doc = doc.replace('<span class="museum-org-line">MuseumRuleWithdrawalV1</span>',
-                      '<span class="museum-org-line">#+MUSEUM_RULE: withdrawal</span>')
+    key = rule["key"]
+    if f'id="lab-{key}"' in doc:
+        raise Invalid(f"org: lab-{key} 已被占用")
+    doc = doc.replace('<span class="museum-org-line">MuseumRuleSlotV1</span>',
+                      f'<span class="museum-org-line">#+MUSEUM_RULE: {key}</span>')
     doc = re.sub(marker, lambda _: rule_lab_module().render(rule), doc)
     page.write_bytes(doc.replace("</head>", head + "</head>", 1).encode("utf-8"))
 
@@ -1216,7 +1217,7 @@ def build(root: Path, engine: Path, output: Path, emacs: str):
                 lines = text.splitlines(keepends=True)
                 meta = metadata(text)
                 if "_rule" in meta:
-                    lines[meta["_rule"][0]] = "MuseumRuleWithdrawalV1\n"
+                    lines[meta["_rule"][0]] = "MuseumRuleSlotV1\n"
                 for unit, index in meta.get("_tables", {}).items():
                     # Only mark the isolated export copy. The original table remains readable.
                     indent = re.match(r"[ \t]*", lines[index])[0]

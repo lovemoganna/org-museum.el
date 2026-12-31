@@ -15,11 +15,11 @@ class Rules(unittest.TestCase):
     def test_round_trip(self):
         rule = lab.load('withdrawal')
         result = lab.render(rule)
-        expr, diagram = map(html.unescape, re.findall(r"<pre>(.*?)</pre>", result, re.S))
+        expr, diagram = map(html.unescape, re.findall(r"<pre><code[^>]*>(.*?)</code></pre>", result, re.S))
         again = re.sub(r"\(异常提币模式.*?(?=\n#\+end_src)", lambda _: expr, source, flags=re.S)
         self.assertEqual(lab.compile_rule(again), rule)
         self.assertEqual(result.count("data-node="), 6)
-        self.assertEqual(diagram.splitlines()[1:-1], [
+        self.assertEqual(diagram.splitlines()[2:-1], [
             "* AND", "** 新设备登录 = true", "** 最近24小时提币金额 >= 20000",
             "** OR", "*** 新IP登录 = true", "*** 提币地址首次使用 = true"])
 
@@ -36,7 +36,23 @@ class Rules(unittest.TestCase):
 
     def test_not(self):
         rule = lab.compile_rule(source.replace("(= 新IP登录 true)", "(NOT (= 新IP登录 false))"))
-        self.assertIn("*** NOT", lab.render(rule))
+        self.assertIn("*** NOT", lab.views(rule)[1])
+        with self.assertRaisesRegex(ValueError, "图形已过期"):
+            lab.render(rule)
+
+    def test_reuse(self):
+        other = lab.SOURCE.with_name("m10.org").read_text("utf8")
+        for key in ("withdrawal", "m10"):
+            result = lab.render(lab.load(key))
+            self.assertIn("!include style-ink-and-signal.puml", result)
+            self.assertEqual(result.count("<svg "), 2)
+            self.assertNotIn("<script", result)
+            self.assertIn('class="language-plantuml"', result)
+        self.assertIn(">111</text>", lab.render(lab.compile_rule(other.replace("金额 100", "金额 111"), "m10")))
+        for a,b in [("币种一致 true", "币种一致 false"), ("AND", "OR"), ("USDT", "BTC"),
+                    ("事件×规则版本", "账户"), ("金额 100", "金额 501")]:
+            with self.assertRaises(ValueError):
+                lab.compile_rule(other.replace(a,b), "m10")
 
     def test_opt_in(self):
         tag = "#+MUSEUM_RULE: withdrawal"

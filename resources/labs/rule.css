@@ -21,3 +21,33 @@
 
 .rule-lab .rule-tree > span {display:block;font-size:.9em;margin-top:1em;padding-top:.65em;border-top:1px solid var(--rl-line)}
 .rule-lab {scroll-margin-top:5em}
+
+/* Fenced code and the offline Ink & Signal diagrams share the article theme. */
+.rule-lab .rl-code {
+  position:relative;
+  margin:1em 0;
+  border-radius:8px;
+  overflow:hidden;
+  background:color-mix(in srgb,currentColor 5%,transparent);
+}
+.rule-lab .rl-code summary {padding:.65em 7em .65em 1.1em;font-size:.92em}
+.rule-lab .rl-code .rl-copy {position:absolute;right:.65em;top:.35em;font-size:.9em;border-color:transparent}
+.rule-lab .rl-code .rl-copy:hover {border-color:var(--rl-line)}
+.rule-lab .rl-code pre {margin:0;padding:1em 1.3em;overflow:auto;border:0;border-top:1px solid var(--rl-line);background:transparent}
+.rule-lab .rl-code code {font: .97rem/1.85 Consolas,"Noto Sans Mono","Microsoft YaHei",monospace;white-space:pre;background:none;padding:0;color:inherit}
+.rule-lab .hljs-keyword {color:#6941a2;font-weight:650}
+.rule-lab .hljs-number {color:#a63709;font-weight:600}
+.rule-lab .hljs-meta {color:#185d90;font-weight:600}
+.rule-lab .hljs-string {color:#086a60}
+.rule-lab .hljs-punctuation {opacity:.74}
+.rule-lab input:disabled {opacity:.48}
+.rule-lab .rl-figure {margin:1.5em 0;padding:0}
+.rule-lab .rl-figure figcaption {text-align:left;font-weight:600;margin-bottom:.65em}
+.rule-lab .rl-figure svg {display:block;width:100%;height:auto;max-width:830px;max-height:310px;margin:auto;overflow:visible}
+.rule-lab .rl-figure .rl-dark {display:none}
+[data-theme=dark] .rule-lab .rl-figure .rl-light {display:none}
+[data-theme=dark] .rule-lab .rl-figure .rl-dark {display:block}
+[data-theme=dark] .rule-lab .hljs-keyword {color:#d0afff}
+[data-theme=dark] .rule-lab .hljs-number {color:#ffc185}
+[data-theme=dark] .rule-lab .hljs-meta {color:#9accff}
+[data-theme=dark] .rule-lab .hljs-string {color:#85e0c6}

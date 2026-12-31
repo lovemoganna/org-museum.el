@@ -954,7 +954,7 @@
         (message "直接修改数字，在声明行按 C-c C-c 复算"))
        (t (user-error "请将光标放在数值列、声明行或空行")))))
 
-(defun org-museum-rule ()
+(defun org-museum-rule (&optional choice)
   "Insert a registered rule on a blank line, or validate an existing reference."
   (interactive)
   (unless (derived-mode-p 'org-mode) (user-error "请在 Org 正文使用"))
@@ -963,7 +963,10 @@
                      (beginning-of-line)
                      (when (looking-at "[ \t]*#\\+MUSEUM_RULE:[ \t]*\\(.*\\)$")
                        (string-trim (match-string-no-properties 1)))))
-         (key (or existing "withdrawal"))
+         (key (or existing choice
+                  (when (called-interactively-p 'interactive)
+                    (completing-read "教学规则 " '("withdrawal" "m10") nil t))
+                  "withdrawal"))
          (script (expand-file-name "rule_lab.py" (file-name-directory org-museum--preview-script))))
     (unless (or existing (and (not (org-in-block-p '("src" "example" "export")))
                               (save-excursion (beginning-of-line) (looking-at-p "[ \t]*$"))))

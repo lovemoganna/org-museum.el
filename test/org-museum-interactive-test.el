@@ -572,3 +572,11 @@
     (insert "#+begin_src org\n\n#+end_src")
     (forward-line -1)
     (should-error (org-museum-rule) :type 'user-error)))
+
+(ert-deftest museum-rule-m10 ()
+  (with-temp-buffer
+    (org-mode)
+    (org-museum-rule "m10")
+    (should (equal (buffer-string) "#+MUSEUM_RULE: m10\n"))
+    (goto-char (point-min))
+    (org-museum-rule)))

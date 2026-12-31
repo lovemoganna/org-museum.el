@@ -15,7 +15,7 @@ for device, amount, ip, address in product([True, False, None], [19999, 20000, 2
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch()
-    page = browser.new_page(viewport={"width": 1600, "height": 1050})
+    page = browser.new_page(viewport={"width": 1600, "height": 2040})
     errors = []
     page.on('pageerror', lambda err: errors.append(str(err)))
     page.goto(url)
@@ -24,8 +24,12 @@ with sync_playwright() as pw:
     status.wait_for(timeout=6000)
     assert status.inner_text() == '命中规则'
     assert '提币地址首次使用满足' in lab.inner_text()
+    assert lab.locator('code.language-lisp .hljs-keyword').count() >= 6
+    assert lab.locator('code.language-plantuml .hljs-meta').count() >= 6
+    assert lab.locator('svg.rl-light').is_visible()
     original = lab.locator('pre').all_text_contents()
     nodes = lab.locator('[data-node]').evaluate_all("""els => els.map(e => [e.dataset.node, e.parentElement.closest('[data-node]')?.dataset.node])""")
+    lab.evaluate("x => x.scrollIntoView({block:'center',behavior:'instant'})")
     lab.screenshot(path='output/experiment.png')
     page.emulate_media(color_scheme='dark')
     page.wait_for_timeout(350)
@@ -51,6 +55,7 @@ with sync_playwright() as pw:
     assert status.inner_text() == '暂停判断'
     nums.last.fill('38001')
     assert status.inner_text() == '未命中规则'
+    assert lab.locator('.rl-dark [data-threshold]').text_content() == '38001'
     for text in lab.locator('pre').all_text_contents():
         assert '38001' in text
     lab.locator('button').first.click()

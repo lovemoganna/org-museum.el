@@ -7,7 +7,7 @@ export function evaluate(node, trace = new Map()) {
     case 'OR': result = xs.includes(true) ? true : xs.includes(null) ? null : false; break
     case 'NOT': result = xs[0] === null ? null : !xs[0]; break
     case '=': case '>=':
-      result = node.value === null ? null :
+      result = node.value === null || (node.requires && trace.get(node.requires) !== true) ? null :
         node.op === '=' ? node.value === node.target : node.value >= node.target
       break
     default: throw Error('未登记运算符')
@@ -25,11 +25,47 @@ function el(tag, text, cls) {
 
 const state = x => x === null ? '未知' : x ? '真' : '假'
 const display = x => typeof x === 'number' ? x.toLocaleString('en-US') : state(x)
+// Tokenize only the generated subset. Keep the source as copyable plain text.
+function highlight(code, source) {
+  if (code.dataset.ready && code.textContent === source) return
+  const tokens = /(@(?:start|end)wbs|!include|style-ink-and-signal\.puml|\b(?:AND|NOT|OR)\b|\b(?:true|false)\b|\d+|>=|=|[()]|\*+)/gu
+  const fragment = document.createDocumentFragment()
+  source.split(tokens).forEach((word, i) => {
+    if (i % 2 === 0) fragment.append(word)
+    else {
+      const kind = word.endsWith('.puml') ? 'string' : /^\d|^(true|false)$/.test(word) ? 'number' :
+        /^[*@!]/.test(word) ? 'meta' : /^[()]/.test(word) ? 'punctuation' : 'keyword'
+      fragment.append(el('span', word, 'hljs-' + kind))
+    }
+  })
+  code.replaceChildren(fragment)
+  code.dataset.ready = '1'
+}
+
+function copyControl(code) {
+  const copy = el('button', '复制', 'rl-copy')
+  copy.type = 'button'
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(code.textContent)
+      copy.textContent = '已复制'
+    } catch {
+      window.getSelection().selectAllChildren(code)
+      copy.textContent = '请手动复制'
+    }
+    setTimeout(() => { copy.textContent = '复制' }, 1800)
+  }
+  code.closest('details').append(copy)
+}
+
 function mount(section) {
   const original = section.cloneNode(true)
-  const {title, root, scope} = JSON.parse(section.dataset.rule)
+  const {title, root, scope, maximum} = JSON.parse(section.dataset.rule)
   const tree = section.querySelector('.rule-tree')
-  const code = section.querySelector('pre')
+  const [lisp, plantuml] = section.querySelectorAll('.rl-code code')
+  copyControl(lisp)
+  copyControl(plantuml)
+  let amount
   const panel = el('div', undefined, 'rl-panel')
   const controls = el('div')
   const result = el('strong')
@@ -48,19 +84,23 @@ function mount(section) {
   function draw(message) {
     const invalid = controls.querySelector('[aria-invalid]')
     tree.hidden = !!invalid
-    section.querySelectorAll(':scope > details').forEach(d => d.hidden = !!invalid)
+    section.querySelectorAll(':scope > details, :scope > figure').forEach(d => d.hidden = !!invalid)
     if (invalid) {
       basis.textContent = ''
       result.textContent = '暂停判断'
-      reason.textContent = '请填写 0 至 50000 的整数。清空金额表示未知。'
+      reason.textContent = '请填写 0 至 ' + maximum + ' 的整数。清空金额表示未知。'
       return
     }
     const trace = new Map()
     const hit = evaluate(root, trace)
+    if (amount.requires) {
+      const active = trace.get(amount.requires) === true
+      controls.querySelectorAll('[data-fact]').forEach(control => { control.disabled = !active })
+    }
     const changes = []
     for (const [id, value] of trace) {
       const {output, name} = labels.get(id)
-      output.textContent = state(value)
+      output.textContent = id === amount.id && amount.requires && trace.get(amount.requires) === false ? '不适用' : state(value)
       const changed = previous.has(id) && previous.get(id) !== value
       output.classList.toggle('rl-changed', changed)
       if (changed) changes.push(name + ' ' + state(previous.get(id)) + '→' + state(value))
@@ -77,7 +117,9 @@ function mount(section) {
       })
       return relevant.flatMap(evidence)
     }
-    basis.textContent = evidence(root).join('，') + '。'
+    basis.textContent = amount.requires && trace.get(amount.requires) !== true
+      ? (trace.get(amount.requires) === false ? '币种不一致，跳过金额比较。' : '币种未知，暂不能比较金额。')
+      : evidence(root).join('，') + '。'
     reason.textContent = message ? message + '。' + (changes.join('，') || '各节点判断未变。') :
       '试改一项输入，观察哪些判断随之变化。'
     previous = trace
@@ -85,8 +127,9 @@ function mount(section) {
       return '(' + n.op + (n.children ? n.children.map(c => '\n' + indent + '  ' + expr(c, indent + '  ')).join('') :
         ' ' + n.name + ' ' + n.target) + ')'
     }
-    code.textContent = '(' + title + '\n  ' + expr(root, '  ') + ')'
-    section.querySelectorAll('pre')[1].textContent = '@startwbs\n' + diagram(root, '*') + '\n@endwbs'
+    highlight(lisp, '(' + title + '\n  ' + expr(root, '  ') + ')')
+    highlight(plantuml, '@startwbs\n!include style-ink-and-signal.puml\n' + diagram(root, '*') + '\n@endwbs')
+    section.querySelectorAll('[data-threshold]').forEach(t => { t.textContent = amount.target })
   }
   function predicate(n) {
     return n.name + ' ' + (n.op === '>=' ? '≥' : '=') + ' ' + display(n.target) + (n.kind === 'int' ? ' USDT' : '')
@@ -129,19 +172,21 @@ function mount(section) {
         label.append(select)
         controls.append(label)
       } else {
+        amount = n
         for (const key of ['value','target']) {
           const name = key === 'value' ? n.name : '规则阈值'
-          const label = el('label', name + ' · USDT', 'rl-line')
+          const label = el('label', name + ' · ' + n.unit, 'rl-line')
           const input = el('input')
           input.type = 'number'
           input.min = 0
-          input.max = 50000
+          input.max = maximum
           input.placeholder = '未知'
           input.value = n[key] ?? ''
           const slider = el('input')
+          if (key === 'value') input.dataset.fact = slider.dataset.fact = '1'
           slider.type = 'range'
           slider.min = 0
-          slider.max = 50000
+          slider.max = maximum
           slider.setAttribute('aria-label', name + '滑块')
           slider.value = input.value || 0
           slider.hidden = n[key] === null
@@ -161,7 +206,7 @@ function mount(section) {
           label.append(input)
           controls.append(label, slider)
         }
-        controls.append(el('small', '0–50,000 · 清空金额表示未知'))
+        controls.append(el('small', '0–' + display(maximum) + ' · 清空金额表示未知'))
       }
     }
     return box
