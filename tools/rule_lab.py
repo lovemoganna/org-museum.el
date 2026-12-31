@@ -70,7 +70,7 @@ def registry():
     for group, key, name, kind, unit, origin, meaning, guard in data["atoms"][1:]:
         require(group in scopes and IDENTIFIER.fullmatch(key) and key not in atoms[group], "范围或原子 ID 无效")
         require(NAME.fullmatch(name) and all(a["name"] != name for a in atoms[group].values()), "原子名称无效或重复")
-        require((kind, unit) == {"amount": ("int", "USDT"), "days": ("int", "天")}.get(key, ("bool", "-")), "类型或单位错误")
+        require((kind, unit) == {"amount": ("int", "USDT"), "days": ("int", "天"), "count": ("int", "笔")}.get(key, ("bool", "-")), "类型或单位错误")
         atom = dict(id=key, name=name, kind=kind, unit=unit, origin=origin, meaning=meaning)
         if guard != "-":
             require(kind == "int" and guard != key, "无效前置条件")
@@ -115,7 +115,11 @@ def compile_rule(source, ref="withdrawal", *, catalog=None):
     intro = header(source, "INTRO")
     timeline = None
     metric = "days" if "days" in roles else "amount"
-    if metric == "days":
+    combined = "count" in roles
+    if combined:
+        data = tables(source, ("checks",))
+        keys, samples = ["amount", "count"], ["unknown", "unknown"]
+    elif metric == "days":
         data = tables(source, ("events", "checks"))
         require(maximum == 30, "十二月最多经过 30 天")
         timeline = case_history(data["events"], literal(header(source, "OBSERVE"), "int"))
@@ -162,7 +166,7 @@ def compile_rule(source, ref="withdrawal", *, catalog=None):
             require(name in atoms and name not in used, "未登记或重复引用 " + name)
             used.add(name)
             atom = atoms[name]
-            require(op == ({"days": ">", "amount": ">="}.get(atom["id"], "=")), f"{name} 不支持 {op}")
+            require(op == ({"days": ">", "amount": ">=", "count": ">="}.get(atom["id"], "=")), f"{name} 不支持 {op}")
             node = dict(op=op, target=literal(take(), atom["kind"]), **atom)
         take(")")
         return node
@@ -201,6 +205,11 @@ def compile_rule(source, ref="withdrawal", *, catalog=None):
             return node["target"]
         return next((v for c in node.get("children", []) if (v := threshold(c)) is not None), None)
 
+    if combined:
+        require(root["op"] == "AND" and [n["id"] for n in root["children"]] == keys,
+                "需同时核对窗口金额与笔数")
+        minimum = root["children"][1]["target"]
+        require(1 <= minimum <= 16, "笔数阈值须为 1–16")
     limit = threshold(root)
     require(limit <= maximum, "阈值超出教学范围")
     columns, *cases = data["checks"]
@@ -209,20 +218,48 @@ def compile_rule(source, ref="withdrawal", *, catalog=None):
     for number, row in enumerate(cases, 1):
         facts = {}
         for key, raw in zip(keys, row):
-            if key == metric and raw in offsets:
+            if combined and key == "count" and raw in ("N", "N-1"):
+                facts[key] = minimum - int(raw == "N-1")
+            elif key == metric and raw in offsets:
                 facts[key] = limit + offsets[raw]
             else:
                 facts[key] = None if raw == "unknown" else literal(raw, roles[key]["kind"])
         require(facts[metric] is None or 0 <= facts[metric] <= maximum,
                 f"第 {number} 组反例的数值超出教学范围 0–{maximum}")
+        if combined:
+            require(facts["count"] is None or facts["count"] <= 16, "反例笔数超过上限")
         expected = None if row[-1] == "unknown" else literal(row[-1], "bool")
         require(check(root, facts) is expected, f"第 {number} 组教学反例不通过")
     neighbor = "T+1" if (timeline and limit < maximum) or not limit else "T-1"
     require({row[-1] for row in cases} == {"true", "false", "unknown"}
             and {"T", neighbor} <= {row[keys.index(metric)] for row in cases}, "缺少三态或阈值边界反例")
     rule = dict(v=1, title=title, scope=scope, root=root, key=ref, intro=intro, maximum=maximum)
+    if combined:
+        require({"N", "N-1"} <= {row[1] for row in cases}, "缺少笔数边界反例")
+        rule["window"] = None
     if timeline:
         rule["timeline"] = timeline
+    return rule
+
+
+def bind_window(rule, section):
+    """Read only the literal, signed time/amount example in this Org heading."""
+    if "window" not in rule:
+        return rule
+    matches = re.findall(r"^- 拿这组数据测试：([^；\n]+)；窗口([0-9]{1,2})至([0-9]{1,2})点。\n- 应得到：([0-9]{1,6})。$", section, re.M)
+    require(len(matches) == 1, "当前标题下需要一组 M07 时刻/金额样本、窗口和预期合计")
+    items, start, end, expected = matches[0]
+    start, end = int(start)*60, int(end)*60
+    require(0 <= start < end <= 1440, "窗口须在同日内，且起点早于终点")
+    rows = []
+    for item in items.split(";"):
+        match = re.fullmatch(r"([01][0-9]|2[0-3]):([0-5][0-9])/([+-][0-9]{1,5})", item.strip())
+        require(match and abs(int(match[3])) <= 50000, "无效时刻或金额 " + item[:32])
+        rows.append([int(match[1])*60 + int(match[2]), int(match[3])])
+    require(1 <= len(rows) <= 16, "窗口样本须为 1–16 条交易")
+    total = sum(a for t, a in rows if start <= t < end and a > 0)
+    require(total == int(expected), f"正文预期与窗口流入不符，实际为 {total}")
+    rule["window"] = dict(start=start, end=end, rows=rows)
     return rule
 
 
@@ -264,7 +301,8 @@ STYLE = "style-ink-and-signal.puml"
 
 def layout(puml):
     # Reserve five digits so changing a teaching parameter never needs Java.
-    template = re.sub(r"(?m)(>=? )\d+$", r"\g<1>50000", puml)
+    slots = iter(("50000", "50001"))
+    template = re.sub(r"(?m)(>=? )\d+$", lambda m: m[1] + next(slots), puml)
     style = SOURCE.with_name(STYLE).read_text("utf8")
     return template, hashlib.sha256((template + "\n" + style).encode()).hexdigest()
 
@@ -279,7 +317,7 @@ def artwork(key, puml):
         require(path is not None, "缺少布局，请运行 tools/render_rule_diagrams.py")
     data = json.loads(path.read_text("utf8"))
     require(data["digest"] == digest, "图形已过期，请运行 tools/render_rule_diagrams.py")
-    target = re.search(r">=? (\d+)", puml)[1]
+    targets = {str(50000+i): value for i, value in enumerate(re.findall(r">=? (\d+)", puml))}
     parts = []
     for theme in ("light", "dark"):
         bounds, shapes = data["images"][theme]
@@ -292,12 +330,14 @@ def artwork(key, puml):
                 require(name in ("x", "y", "x1", "x2", "y1", "y2", "width", "height", "rx", "ry", "fill",
                                  "style", "font-family", "font-weight", "font-size", "lengthAdjust", "textLength")
                         and re.fullmatch(r"[-a-zA-Z0-9 #.;:,]+", value), "非法图形属性")
-                if text == "50000" and name in ("lengthAdjust", "textLength"):
+                if text in targets and name in ("lengthAdjust", "textLength"):
                     continue
                 options += f' {name}="{value}"'
-            if tag == "text" and text == "50000":
+            if tag == "text" and text in targets:
                 options += ' data-threshold=""'
-                text = target
+                if text == "50001":
+                    options = options.replace('data-threshold', 'data-count-target')
+                text = targets[text]
             parts.append(f'<{tag}{options}>{html.escape(text)}</{tag}>')
         parts.append("</svg>")
     return "".join(parts)
@@ -335,4 +375,9 @@ if __name__ == "__main__":
         for key, (title, *_) in registry().items():
             print(key + "\t" + title)
     else:
-        print(render(load(sys.argv[1])))
+        rule = load(sys.argv[1])
+        if "window" in rule and sys.argv[2:] == ["--article"]:
+            from museum_pipeline import metadata
+            article = sys.stdin.read() + "\n\n#+MUSEUM_RULE: " + rule["key"] + "\n"
+            rule = metadata(article)["_rules"][-1][1]
+        print(render(rule))

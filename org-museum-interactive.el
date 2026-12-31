@@ -954,13 +954,17 @@
         (message "直接修改数字，在声明行按 C-c C-c 复算"))
        (t (user-error "请将光标放在数值列、声明行或空行")))))
 
-(defun org-museum--rule-tool (argument)
+(defun org-museum--rule-tool (argument &optional article)
   "Run the same trusted registry reader used for publishing."
   (let ((script (expand-file-name "rule_lab.py" (file-name-directory org-museum--preview-script)))
-        (coding-system-for-read 'utf-8))
+        (coding-system-for-read 'utf-8)
+        (coding-system-for-write 'utf-8-unix))
     (with-temp-buffer
-      (unless (equal 0 (call-process (or (bound-and-true-p org-museum-source-sync-python) "python")
-                                     nil '(t t) nil "-X" "utf8" script argument))
+      (when article (insert article))
+      (unless (equal 0 (apply #'call-process-region (point-min) (point-max)
+                              (or (bound-and-true-p org-museum-source-sync-python) "python")
+                              t '(t t) nil "-X" "utf8" script argument
+                              (when article '("--article"))))
         (user-error "规则校验失败 %s" (car (last (split-string (buffer-string) "\n" t)))))
       (buffer-string))))
 
@@ -1000,7 +1004,7 @@
           (user-error "本文已引用此规则"))))
     (unless (and key (string-match-p "\\`[a-z][a-z0-9_]*\\'" key))
       (user-error "无效的规则标识"))
-    (org-museum--rule-tool key)
+    (org-museum--rule-tool key (buffer-substring-no-properties (point-min) (line-beginning-position)))
     (unless existing
       (beginning-of-line)
       (unless (or (bobp) (save-excursion (forward-line -1) (looking-at-p "[ \t]*$")))

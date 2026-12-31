@@ -706,6 +706,7 @@ def metadata(text: str):
     custom_lines = {}
     blocks = []
     lines = text.splitlines()
+    section = []
     for index, line in enumerate(lines):
         begin = re.match(r"\s*#\+begin_(\w+)\b", line, re.I)
         end = re.match(r"\s*#\+end_(\w+)\b", line, re.I)
@@ -728,6 +729,7 @@ def metadata(text: str):
         # attribute-free break snippet that ox-html already renders natively;
         # remove it for validation, never rewrite the stored note or code.
         if re.match(r"^\*+[ \t]", line):
+            section.clear()
             anchor, drawer = None, "heading"
         elif drawer == "heading":
             drawer = "properties" if line.strip().upper() == ":PROPERTIES:" else None
@@ -741,6 +743,7 @@ def metadata(text: str):
                     custom_lines.setdefault(anchor, []).append(index + 1)
                 elif not re.match(r"\s*:[\w-]+:", line):
                     anchor = drawer = None
+        section.append(line)
         active_line = line
         if re.fullmatch(r"[ \t]*\|.*\|[ \t]*", line):
             active_line = re.sub(r"@@html:<br(?: ?/)?>@@", "", line)
@@ -761,7 +764,9 @@ def metadata(text: str):
                 if any(rule["key"] == value for _, rule in rules) or drawer == "properties":
                     raise Invalid("org: 规则重复或位于属性抽屉")
                 try:
-                    rules.append((index, rule_lab_module().load(value)))
+                    module = rule_lab_module()
+                    rule = module.load(value)
+                    rules.append((index, module.bind_window(rule, "\n".join(section))))
                 except ValueError as exc:
                     raise Invalid(f"第 {index+1} 行：{exc}") from exc
                 continue

@@ -1,0 +1,519 @@
+{
+ "digest": "998309063dd46d6cd788f1a54257aa7e3edec4be6158f43d6278e5714d33bb17",
+ "images": {
+  "light": [
+   "0 0 538 221",
+   [
+    [
+     "rect",
+     {
+      "fill": "#FAF8F3",
+      "height": "221.6667",
+      "style": "stroke:none;stroke-width:1.6667;",
+      "width": "538.3333",
+      "x": "0",
+      "y": "0"
+     },
+     ""
+    ],
+    [
+     "line",
+     {
+      "style": "stroke:#4B4570;stroke-width:1.6667;",
+      "x1": "132.5074",
+      "x2": "132.5074",
+      "y1": "102.2935",
+      "y2": "135.6269"
+     },
+     ""
+    ],
+    [
+     "rect",
+     {
+      "fill": "#F1EEE6",
+      "height": "55.6269",
+      "rx": "8.3333",
+      "ry": "8.3333",
+      "style": "stroke:#211551;stroke-width:1.6667;",
+      "width": "238.3482",
+      "x": "13.3333",
+      "y": "135.6269"
+     },
+     ""
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "120.0009",
+      "x": "26.6667",
+      "y": "172.1604"
+     },
+     "窗口流入总额"
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "4.54",
+      "x": "146.6676",
+      "y": "172.1604"
+     },
+     " "
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "23.6002",
+      "x": "151.2076",
+      "y": "172.1604"
+     },
+     ">="
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "4.54",
+      "x": "174.8078",
+      "y": "172.1604"
+     },
+     " "
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "59.0004",
+      "x": "179.3478",
+      "y": "172.1604"
+     },
+     "50000"
+    ],
+    [
+     "line",
+     {
+      "style": "stroke:#4B4570;stroke-width:1.6667;",
+      "x1": "404.1889",
+      "x2": "404.1889",
+      "y1": "102.2935",
+      "y2": "135.6269"
+     },
+     ""
+    ],
+    [
+     "rect",
+     {
+      "fill": "#F1EEE6",
+      "height": "55.6269",
+      "rx": "8.3333",
+      "ry": "8.3333",
+      "style": "stroke:#211551;stroke-width:1.6667;",
+      "width": "238.3482",
+      "x": "285.0149",
+      "y": "135.6269"
+     },
+     ""
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "120.0009",
+      "x": "298.3482",
+      "y": "172.1604"
+     },
+     "窗口流入笔数"
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "4.54",
+      "x": "418.3491",
+      "y": "172.1604"
+     },
+     " "
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "23.6002",
+      "x": "422.8891",
+      "y": "172.1604"
+     },
+     ">="
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "4.54",
+      "x": "446.4893",
+      "y": "172.1604"
+     },
+     " "
+    ],
+    [
+     "text",
+     {
+      "fill": "#1B1836",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "59.0004",
+      "x": "451.0293",
+      "y": "172.1604"
+     },
+     "50001"
+    ],
+    [
+     "line",
+     {
+      "style": "stroke:#4B4570;stroke-width:1.6667;",
+      "x1": "132.5074",
+      "x2": "404.1889",
+      "y1": "102.2935",
+      "y2": "102.2935"
+     },
+     ""
+    ],
+    [
+     "rect",
+     {
+      "fill": "#211551",
+      "height": "55.6269",
+      "rx": "8.3333",
+      "ry": "8.3333",
+      "style": "stroke:#211551;stroke-width:1.6667;",
+      "width": "150",
+      "x": "193.3482",
+      "y": "13.3333"
+     },
+     ""
+    ],
+    [
+     "text",
+     {
+      "fill": "#FFFFFF",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "42.0803",
+      "x": "206.6815",
+      "y": "49.8668"
+     },
+     "AND"
+    ],
+    [
+     "line",
+     {
+      "style": "stroke:#4B4570;stroke-width:1.6667;",
+      "x1": "268.3482",
+      "x2": "268.3482",
+      "y1": "68.9602",
+      "y2": "102.2935"
+     },
+     ""
+    ]
+   ]
+  ],
+  "dark": [
+   "0 0 538 221",
+   [
+    [
+     "rect",
+     {
+      "fill": "#13111F",
+      "height": "221.6667",
+      "style": "stroke:none;stroke-width:1.6667;",
+      "width": "538.3333",
+      "x": "0",
+      "y": "0"
+     },
+     ""
+    ],
+    [
+     "line",
+     {
+      "style": "stroke:#A8A2DA;stroke-width:1.6667;",
+      "x1": "132.5074",
+      "x2": "132.5074",
+      "y1": "102.2935",
+      "y2": "135.6269"
+     },
+     ""
+    ],
+    [
+     "rect",
+     {
+      "fill": "#26224A",
+      "height": "55.6269",
+      "rx": "8.3333",
+      "ry": "8.3333",
+      "style": "stroke:#8E84F0;stroke-width:1.6667;",
+      "width": "238.3482",
+      "x": "13.3333",
+      "y": "135.6269"
+     },
+     ""
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "120.0009",
+      "x": "26.6667",
+      "y": "172.1604"
+     },
+     "窗口流入总额"
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "4.54",
+      "x": "146.6676",
+      "y": "172.1604"
+     },
+     " "
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "23.6002",
+      "x": "151.2076",
+      "y": "172.1604"
+     },
+     ">="
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "4.54",
+      "x": "174.8078",
+      "y": "172.1604"
+     },
+     " "
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "59.0004",
+      "x": "179.3478",
+      "y": "172.1604"
+     },
+     "50000"
+    ],
+    [
+     "line",
+     {
+      "style": "stroke:#A8A2DA;stroke-width:1.6667;",
+      "x1": "404.1889",
+      "x2": "404.1889",
+      "y1": "102.2935",
+      "y2": "135.6269"
+     },
+     ""
+    ],
+    [
+     "rect",
+     {
+      "fill": "#26224A",
+      "height": "55.6269",
+      "rx": "8.3333",
+      "ry": "8.3333",
+      "style": "stroke:#8E84F0;stroke-width:1.6667;",
+      "width": "238.3482",
+      "x": "285.0149",
+      "y": "135.6269"
+     },
+     ""
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "120.0009",
+      "x": "298.3482",
+      "y": "172.1604"
+     },
+     "窗口流入笔数"
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "4.54",
+      "x": "418.3491",
+      "y": "172.1604"
+     },
+     " "
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "23.6002",
+      "x": "422.8891",
+      "y": "172.1604"
+     },
+     ">="
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "4.54",
+      "x": "446.4893",
+      "y": "172.1604"
+     },
+     " "
+    ],
+    [
+     "text",
+     {
+      "fill": "#EEEAFB",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "59.0004",
+      "x": "451.0293",
+      "y": "172.1604"
+     },
+     "50001"
+    ],
+    [
+     "line",
+     {
+      "style": "stroke:#A8A2DA;stroke-width:1.6667;",
+      "x1": "132.5074",
+      "x2": "404.1889",
+      "y1": "102.2935",
+      "y2": "102.2935"
+     },
+     ""
+    ],
+    [
+     "rect",
+     {
+      "fill": "#8E84F0",
+      "height": "55.6269",
+      "rx": "8.3333",
+      "ry": "8.3333",
+      "style": "stroke:#8E84F0;stroke-width:1.6667;",
+      "width": "150",
+      "x": "193.3482",
+      "y": "13.3333"
+     },
+     ""
+    ],
+    [
+     "text",
+     {
+      "fill": "#13111F",
+      "font-family": "Noto Sans SC",
+      "font-size": "20",
+      "font-weight": "bold",
+      "lengthAdjust": "spacing",
+      "textLength": "42.0803",
+      "x": "206.6815",
+      "y": "49.8668"
+     },
+     "AND"
+    ],
+    [
+     "line",
+     {
+      "style": "stroke:#A8A2DA;stroke-width:1.6667;",
+      "x1": "268.3482",
+      "x2": "268.3482",
+      "y1": "68.9602",
+      "y2": "102.2935"
+     },
+     ""
+    ]
+   ]
+  ]
+ }
+}

@@ -1,0 +1,17 @@
+#+TITLE: 窗口流入组合判断
+#+VERSION: 1
+#+INTRO: M07 · 同一账户，同日 UTC，金额按 USDT 演示。起点计入，终点排除。向后移动一分钟，哪两笔会交换？金额和笔数阈值仅供教学。
+
+#+begin_src lisp :eval never
+(窗口流入组合判断
+  (AND
+    (>= 窗口流入总额 50)
+    (>= 窗口流入笔数 2)))
+#+end_src
+
+#+NAME: checks
+| amount | count | 预期 |
+| T | N | true |
+| T-1 | N | false |
+| T | N-1 | false |
+| unknown | unknown | unknown |

@@ -604,3 +604,13 @@
     (org-museum-rule "m11")
     (should (equal (buffer-string) "#+MUSEUM_RULE: m10\n\n#+MUSEUM_RULE: m11\n"))
     (should-error (org-museum-rule "m11") :type 'user-error)))
+
+(ert-deftest museum-rule-window-validates-original-sample ()
+  (with-temp-buffer
+    (org-mode)
+    (should-error (org-museum-rule "m07") :type 'user-error)
+    (insert "* 时间窗口\n- 拿这组数据测试：10:00/+50；窗口10至11点。\n- 应得到：50。\n\n")
+    (org-museum-rule "m07")
+    (forward-line -1)
+    (org-museum-rule)
+    (should (looking-at-p "#\\+MUSEUM_RULE: m07"))))

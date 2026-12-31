@@ -128,9 +128,82 @@ function caseControls(controls, timeline, draw) {
   }
 }
 
+const clockLabel = t => [Math.floor(t/60),t%60].map(x => String(x).padStart(2,'0')).join(':')
+
+function flowControls(controls, data, draw) {
+  const range = el('div', undefined, 'rl-line')
+  const shift = (label, delta) => {
+    const button = el('button', label)
+    button.type = 'button'
+    button.onclick = () => {
+      data.start += delta
+      data.end += delta
+      draw('平移窗口 ' + (delta > 0 ? '+1' : '−1') + ' 分钟')
+    }
+    return button
+  }
+  const previous = shift('前移 1 分钟', -1)
+  const next = shift('后移 1 分钟', 1)
+  const interval = el('b')
+  range.append(previous, interval, next)
+  const width = el('input')
+  width.type = 'range'
+  width.setAttribute('aria-label','窗口长度（分钟）')
+  width.min = 1
+  const size = el('label', undefined, 'rl-line')
+  width.oninput = () => {
+    data.end = data.start + width.valueAsNumber
+    draw('窗口长度 → ' + width.value + ' 分钟')
+  }
+  controls.append(range, size, width)
+  const items = data.rows.map(([time, value], index) => {
+    const row = el('label', clockLabel(time), 'rl-line')
+    const input = el('input')
+    input.type = 'number'
+    input.min = -50000
+    input.max = 50000
+    input.value = value
+    input.setAttribute('aria-label','第 ' + (index+1) + ' 笔金额 · ' + clockLabel(time))
+    const status = el('small')
+    row.append(input, status)
+    controls.append(row)
+    input.oninput = () => {
+      if (input.validity.valid) input.removeAttribute('aria-invalid')
+      else input.setAttribute('aria-invalid','true')
+      data.rows[index][1] = input.value === '' ? null : input.valueAsNumber
+      draw(clockLabel(time) + ' 金额 → ' + (input.value || '未知'))
+    }
+    return status
+  })
+  controls.append(el('small','仅正数计入。清空金额表示未知，负数表示流出。'))
+  return (root, invalid) => {
+    const {start, end} = data
+    previous.disabled = start === 0
+    next.disabled = end === 1440
+    interval.textContent = '[' + clockLabel(start) + ', ' + clockLabel(end) + ')'
+    width.max = Math.min(1440-start, Math.max(120,end-start))
+    width.value = end-start
+    size.textContent = '窗口长度 · ' + width.value + ' 分钟'
+    let sum = 0, count = 0, unknown = false
+    data.rows.forEach(([time, value], i) => {
+      const state = items[i]
+      if (invalid) state.textContent = '待校验'
+      else if (time < start) state.textContent = '起点前'
+      else if (time >= end) state.textContent = time === end ? '终点排除' : '终点后'
+      else if (value === null) { state.textContent = '未知'; unknown = true }
+      else if (value <= 0) state.textContent = '非流入'
+      else { state.textContent = '计入'; sum += value; count++ }
+    })
+    root.children[0].value = unknown ? null : sum
+    root.children[1].value = unknown ? null : count
+    return unknown ? '窗口内有缺失金额，完整合计与笔数未知。' :
+      '共 ' + count + ' 笔流入，合计 ' + display(sum) + ' USDT。'
+  }
+}
+
 function mount(section) {
   const original = section.cloneNode(true)
-  const {title, root, scope, maximum, timeline} = JSON.parse(section.dataset.rule)
+  const {title, root, scope, maximum, timeline, window:flow} = JSON.parse(section.dataset.rule)
   const tree = section.querySelector('.rule-tree')
   const [lisp, plantuml] = section.querySelectorAll('.rl-code code')
   copyControl(lisp)
@@ -151,16 +224,18 @@ function mount(section) {
   const definitions = el('details')
   definitions.append(el('summary', '特征来源与适用范围'), el('p', scope.join(' · ') + '。历史不完整时标记未知。'))
   const updateCases = timeline && caseControls(controls, timeline, draw)
+  const updateFlow = flow && flowControls(controls, flow, draw)
   let previous = new Map()
   function draw(message) {
     const invalid = controls.querySelector('[aria-invalid]')
     tree.hidden = !!invalid
     if (timeline) controls.querySelector('.rl-history').hidden = !!invalid
     section.querySelectorAll(':scope > details, :scope > figure').forEach(d => d.hidden = !!invalid)
+    const totals = updateFlow && updateFlow(root, invalid)
     if (invalid) {
       basis.textContent = ''
       result.textContent = '暂停判断'
-      reason.textContent = '请填写 0 至 ' + maximum + ' 的整数。' + (timeline ? '' : '清空金额表示未知。')
+      reason.textContent = flow ? '交易须为 ±50000 以内的整数，金额门槛为 1–500，笔数门槛为 1–16。' : '请填写 0 至 ' + maximum + ' 的整数。' + (timeline ? '' : '清空金额表示未知。')
       return
     }
     const context = updateCases && updateCases(root, amount)
@@ -192,7 +267,7 @@ function mount(section) {
       })
       return relevant.flatMap(evidence)
     }
-    basis.textContent = context || (amount.requires && trace.get(amount.requires) !== true
+    basis.textContent = totals || context || (amount.requires && trace.get(amount.requires) !== true
       ? (trace.get(amount.requires) === false ? '币种不一致，跳过金额比较。' : '币种未知，暂不能比较金额。')
       : evidence(root).join('，') + '。')
     reason.textContent = message ? message + '。' + (changes.join('，') || '各节点判断未变。') :
@@ -204,6 +279,7 @@ function mount(section) {
     }
     highlight(lisp, '(' + title + '\n  ' + expr(root, '  ') + ')')
     highlight(plantuml, '@startwbs\n!include style-ink-and-signal.puml\n' + diagram(root, '*') + '\n@endwbs')
+    if (flow) section.querySelectorAll('[data-count-target]').forEach(t => { t.textContent = root.children[1].target })
     section.querySelectorAll('[data-threshold]').forEach(t => { t.textContent = amount.target })
   }
   function predicate(n) {
@@ -248,21 +324,21 @@ function mount(section) {
         label.append(select)
         controls.append(label)
       } else {
-        amount = n
-        for (const key of timeline ? ['target'] : ['value','target']) {
-          const name = key === 'value' ? n.name : '规则阈值'
+        if (n.id !== "count") amount = n
+        for (const key of timeline || flow ? ['target'] : ['value','target']) {
+          const name = flow ? (n.id === 'count' ? '笔数门槛' : '金额门槛') : key === 'value' ? n.name : '规则阈值'
           const label = el('label', name + ' · ' + n.unit, 'rl-line')
           const input = el('input')
           input.type = 'number'
-          input.min = 0
-          input.max = maximum
+          input.min = flow ? 1 : 0
+          input.max = n.id === "count" ? 16 : maximum
           input.placeholder = '未知'
           input.value = n[key] ?? ''
           const slider = el('input')
           if (key === 'value') input.dataset.fact = slider.dataset.fact = '1'
           slider.type = 'range'
-          slider.min = 0
-          slider.max = maximum
+          slider.min = input.min
+          slider.max = input.max
           slider.setAttribute('aria-label', name + '滑块')
           slider.value = input.value || 0
           slider.hidden = n[key] === null
@@ -282,7 +358,7 @@ function mount(section) {
           label.append(input)
           controls.append(label, slider)
         }
-        if (!timeline) controls.append(el('small', '0–' + display(maximum) + ' · 清空金额表示未知'))
+        if (!timeline && !flow) controls.append(el('small', '0–' + display(maximum) + ' · 清空金额表示未知'))
       }
     }
     return box
