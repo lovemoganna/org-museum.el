@@ -1,25 +1,14 @@
 """Closed, non-evaluating parser for the curated Org teaching registry."""
+import hashlib
 import html
 import json
 from pathlib import Path
 import re
 
 SOURCE = Path(__file__).resolve().parents[1] / "resources/labs/withdrawal.org"
-SCOPE = ["账户", "本次提币", "申请时点", "同账户同申请的登录会话与提币记录"]
-# Approved references constrain the relation and measurement, never the predicate.
-ROLES = {"device": ("新设备登录", "模拟登录会话", "当前设备此前未登录该账户"), "ip": ("新IP登录", "模拟登录会话", "当前IP此前未登录该账户"),
-         "amount": ("最近24小时提币金额", "模拟提币申请", "过去24小时申请总额，含本次，左开右闭"), "address": ("提币地址首次使用", "模拟提币申请", "该账户此前未向此地址申请提币")}
-
-
-REGISTRY = {
-    "withdrawal": ("异常提币模式", SCOPE, ROLES,
-                   "同一账户的一次提币申请。试把首次地址改为否，再将新 IP 改为是。历史不完整时选未知。命中只表示满足条件，不能据此认定欺诈。"),
-    "m10": ("事件金额阈值",
-            ["事件", "事件×规则版本", "事件发生时", "固定教学版本 V1，事件币种与规则币种匹配后才比较金额"],
-            {"currency": ("币种一致", "M10 · Event 与 Rule", "事件币种与规则币种 USDT 相同"),
-             "amount": ("事件金额", "M10 · Event", "仅取同币种事件金额，空值不补零")},
-            "M10 · 固定规则版本 V1。把 100 改成 99，再清空金额。切换为异币种时不换算，不参与金额比较。未命中不代表安全。"),
-}
+ATOMS = SOURCE.with_name("atoms.org")
+IDENTIFIER = re.compile(r"[a-z][a-z0-9_]{0,31}")
+NAME = re.compile(r"[\u4e00-\u9fff][\u4e00-\u9fffA-Za-z0-9]{0,48}")
 
 
 def require(ok, reason):
@@ -35,29 +24,95 @@ def literal(value, kind):
     return int(value)
 
 
-def compile_rule(source, ref="withdrawal"):
-    def header(name):
-        lines = re.findall(r"^#\+" + name + r": (.+)$", source, re.M)
-        require(len(lines) == 1, name)
-        return lines[0]
+def header(source, name):
+    lines = re.findall(r"^#\+" + name + r": (.+)$", source, re.M)
+    require(len(lines) == 1, name)
+    return lines[0]
 
-    title = header("TITLE")
-    expected_title, expected_scope, roles, intro = REGISTRY[ref]
-    require(header("VERSION") == "1" and title == expected_title, "名称或版本不支持")
-    scope = header("SCOPE").split(" | ")
-    require(scope == expected_scope, "没有登记的组合依据")
+
+def tables(source, names):
+    """Accept named literal Org tables only, including Emacs-aligned cells."""
+    result = {}
+    current = None
+    for line in source.splitlines():
+        line = line.strip()
+        if line.startswith("#+NAME: "):
+            current = line[8:].strip()
+            require(current in names and current not in result, "未知或重复表格 " + current)
+            result[current] = []
+        elif line.startswith("|"):
+            require(current and line.endswith("|"), "表格必须紧接名称，且末尾需要 |")
+            if re.fullmatch(r"\|[-+]+\|", line):
+                continue
+            cells = [s.strip() for s in line.split("|")[1:-1]]
+            rows = result[current]
+            require(all(cells) and (not rows or len(cells) == len(rows[0])), "空白或错列表格 " + current)
+            rows.append(cells)
+        else:
+            current = None
+    require(result.keys() == set(names) and all(len(t) >= 2 for t in result.values()), "表格缺失或为空")
+    return result
+
+
+def registry():
+    source = ATOMS.read_text("utf8")
+    require(header(source, "VERSION") == "1", "注册表版本")
+    data = tables(source, ("scopes", "atoms", "rules"))
+    scopes, atoms, rules = {}, {}, {}
+    for name, columns in (("scopes", "范围 主体 粒度 时间 组合依据"),
+                          ("atoms", "范围 ID 原子 类型 单位 来源 定义 前置条件"),
+                          ("rules", "规则 范围 标题 上限")):
+        require(data[name][0] == columns.split(), "注册表列不匹配 " + name)
+    for group, *scope in data["scopes"][1:]:
+        require(IDENTIFIER.fullmatch(group) and group not in scopes, "范围无效或重复")
+        scopes[group] = scope
+        atoms[group] = {}
+    for group, key, name, kind, unit, origin, meaning, guard in data["atoms"][1:]:
+        require(group in scopes and IDENTIFIER.fullmatch(key) and key not in atoms[group], "范围或原子 ID 无效")
+        require(NAME.fullmatch(name) and all(a["name"] != name for a in atoms[group].values()), "原子名称无效或重复")
+        require((kind, unit) == (("int", "USDT") if key == "amount" else ("bool", "-")), "类型或单位错误")
+        atom = dict(id=key, name=name, kind=kind, unit=unit, origin=origin, meaning=meaning)
+        if guard != "-":
+            require(kind == "int" and guard != key, "无效前置条件")
+            atom["requires"] = guard
+        atoms[group][key] = atom
+    for group, items in atoms.items():
+        for atom in items.values():
+            if "requires" in atom:
+                require(items.get(atom["requires"], {}).get("kind") == "bool", "跨范围或无效前置条件")
+    for ref, group, title, maximum in data["rules"][1:]:
+        require(IDENTIFIER.fullmatch(ref) and ref not in rules and group in scopes, "规则 ID 或范围错误")
+        require(NAME.fullmatch(title) and literal(maximum, "int") > 0, "标题或教学上限无效")
+        rules[ref] = (title, scopes[group], atoms[group], int(maximum))
+    # Only the reviewed ontology is pinned. Alignment and new rules do not change it.
+    normalized = json.dumps([scopes, atoms], ensure_ascii=False, sort_keys=True).encode()
+    digest = hashlib.sha256(normalized).hexdigest()
+    require(digest == ATOMS.with_suffix(".sha256").read_text("ascii").strip(),
+            "原子定义或范围已变化，需审核登记表，当前摘要 " + digest)
+    return rules
+
+
+def compile_rule(source, ref="withdrawal", *, catalog=None):
+    catalog = registry() if catalog is None else catalog
+    require(ref in catalog, "未登记的规则引用")
+    title, scope, roles, maximum = catalog[ref]
+    require(header(source, "VERSION") == "1" and header(source, "TITLE") == title, "名称或版本不支持")
+    intro = header(source, "INTRO")
+    data = tables(source, ("samples", "checks"))
+    require(len(data["samples"]) == 2, "需要一行示例")
+    keys, samples = data["samples"]
+    require(len(set(keys)) == len(keys) and "amount" in keys and 2 <= len(keys) <= 12, "原子重复或缺少金额")
     atoms = {}
-    rows = [line for line in source.splitlines() if line.strip().startswith("|")]
-    require(len(rows) == len(roles)+1, "登记表缺行或多行")
-    for line in rows[1:]:
-        fields = [x.strip() for x in line.strip().split("|")[1:-1]]
-        require(len(fields) == 10, "原子表列数错误")
-        key, name, kind, unit, subject, grain, time, origin, meaning, sample = fields
-        require(roles.get(key) == (name, origin, meaning) and name not in atoms, "原子、来源或定义无效")
-        require([subject, grain, time] == scope[:3], f"{name} 主体、粒度或时间不一致")
-        require((kind, unit) == (("int", "USDT") if key == "amount" else ("bool", "-")), f"{name} 类型或单位错误")
-        atoms[name] = dict(id=key, name=name, kind=kind, unit=unit, origin=origin, meaning=meaning,
-                           value=None if sample == "unknown" else literal(sample, kind))
+    for key, sample in zip(keys, samples):
+        require(key in roles, "未登记或跨范围原子 " + key)
+        atom = roles[key]
+        value = None if sample == "unknown" else literal(sample, atom["kind"])
+        require(value is None or value <= maximum, "示例超出教学上限")
+        record = {k: v for k, v in atom.items() if k != "requires"}
+        record["value"] = value
+        if "requires" in atom:
+            record["requires"] = atom["requires"]
+        atoms[atom["name"]] = record
     blocks = re.findall(r"^#\+begin_src lisp :eval never\n(.*?)^#\+end_src$", source, re.M | re.S)
     require(len(blocks) == 1 and len(blocks[0]) <= 1024, "需要一个受限 Lisp 块")
     tokens = re.findall(r"[^()\s]+|[()]", blocks[0])[::-1]
@@ -84,7 +139,7 @@ def compile_rule(source, ref="withdrawal"):
             require(name in atoms and name not in used, "未登记或重复引用 " + name)
             used.add(name)
             atom = atoms[name]
-            require(op == "=" or (op == ">=" and atom["kind"] == "int"), f"{name} 不支持 {op}")
+            require(op == (">=" if atom["kind"] == "int" else "="), f"{name} 不支持 {op}")
             node = dict(op=op, target=literal(take(), atom["kind"]), **atom)
         take(")")
         return node
@@ -94,13 +149,26 @@ def compile_rule(source, ref="withdrawal"):
     root = parse(1)
     take(")")
     require(not tokens and used == set(atoms), "多余内容或缺少必要原子")
-    # A changed rule must still explain the registered counterexamples.
+    amount = next(a for a in atoms.values() if a["id"] == "amount")
+    guard = amount.get("requires")
+    if guard:
+        require(root["op"] == "AND" and root["children"][0]["id"] == guard
+                and root["children"][0].get("target") is True and root["children"][1]["id"] == "amount",
+                "金额比较前须先核对所属范围的前置条件")
+
     def check(node, facts):
         op = node["op"]
         if "children" in node:
             values = [check(child, facts) for child in node["children"]]
-            return {"OR": any(values), "AND": all(values), "NOT": not values[0]}[op]
+            if op == "NOT":
+                return None if values[0] is None else not values[0]
+            decisive = op == "OR"
+            if decisive in values:
+                return decisive
+            return None if None in values else not decisive
         actual = facts[node["id"]]
+        if actual is None or ("requires" in node and facts[node["requires"]] is not True):
+            return None
         return actual == node["target"] if op == "=" else actual >= node["target"]
 
     def threshold(node):
@@ -109,29 +177,32 @@ def compile_rule(source, ref="withdrawal"):
         return next((v for c in node.get("children", []) if (v := threshold(c)) is not None), None)
 
     limit = threshold(root)
-    rule = dict(v=1, title=title, scope=scope, root=root, key=ref, intro=intro, maximum=50000)
-    if ref == "m10":
-        require(limit <= 500, "M10 教学范围为 0–500")
-        for matching, delta, expected in [(True, -1, False), (True, 0, True), (True, 1, True), (False, 1, False)]:
-            require(check(root, dict(currency=matching, amount=limit + delta)) == expected, "M10 反例失败")
-        require(root["op"] == "AND" and [c["id"] for c in root["children"]] == ["currency", "amount"],
-                "M10 须先核对币种")
-        root["children"][1]["requires"] = "currency"
-        require(atoms["事件金额"]["value"] is None or atoms["事件金额"]["value"] <= 500, "金额超出教学范围")
-        rule["maximum"] = 500
-        return rule
-    for device, delta, ip, address, expected in (
-            (True, 0, False, True, True), (True, 0, True, False, True),
-            (True, 1, True, True, True), (False, 0, True, True, False),
-            (True, -1, True, True, False), (True, 0, False, False, False)):
-        facts = dict(device=device, amount=limit + delta, ip=ip, address=address)
-        require(check(root, facts) == expected, f"教学反例不通过 {facts}")
-    return rule
+    require(limit <= maximum, "阈值超出教学范围")
+    columns, *cases = data["checks"]
+    require(columns == keys + ["预期"], "反例列须对应示例")
+    offsets = {"T-1": -1, "T": 0, "T+1": 1}
+    for number, row in enumerate(cases, 1):
+        facts = {}
+        for key, raw in zip(keys, row):
+            if key == "amount" and raw in offsets:
+                facts[key] = limit + offsets[raw]
+            else:
+                facts[key] = None if raw == "unknown" else literal(raw, roles[key]["kind"])
+        require(facts["amount"] is None or 0 <= facts["amount"] <= maximum,
+                f"第 {number} 组反例的金额超出教学范围 0–{maximum}")
+        expected = None if row[-1] == "unknown" else literal(row[-1], "bool")
+        require(check(root, facts) is expected, f"第 {number} 组教学反例不通过")
+    require({row[-1] for row in cases} == {"true", "false", "unknown"}
+            and {"T", "T-1" if limit else "T+1"} <= {row[keys.index("amount")] for row in cases}, "缺少三态或阈值边界反例")
+    return dict(v=1, title=title, scope=scope, root=root, key=ref, intro=intro, maximum=maximum)
 
 
 def load(key):
-    require(key in REGISTRY, "未登记的规则引用")
-    return compile_rule(SOURCE.with_name(key + ".org").read_text("utf-8"), key)
+    catalog = registry()
+    require(key in catalog, "未登记的规则引用")
+    path = SOURCE.with_name(key + ".org")
+    require(path.is_file(), "缺少规则文件 " + key)
+    return compile_rule(path.read_text("utf-8"), key, catalog=catalog)
 
 
 def label(node):
@@ -163,7 +234,6 @@ STYLE = "style-ink-and-signal.puml"
 
 
 def layout(puml):
-    import hashlib
     # Reserve five digits so changing a teaching parameter never needs Java.
     template = re.sub(r"(?m)(>= )\d+$", r"\g<1>50000", puml)
     style = SOURCE.with_name(STYLE).read_text("utf8")
@@ -172,7 +242,13 @@ def layout(puml):
 
 def artwork(key, puml):
     _, digest = layout(puml)
-    data = json.loads(SOURCE.with_name(key + ".wbs.json").read_text("utf8"))
+    path = SOURCE.with_name(key + ".wbs.json")
+    if not path.is_file():
+        # A second lesson may reuse a previously approved diagram verbatim.
+        path = next((p for p in sorted(SOURCE.parent.glob("*.wbs.json"))
+                     if json.loads(p.read_text("utf8")).get("digest") == digest), None)
+        require(path is not None, "缺少布局，请运行 tools/render_rule_diagrams.py")
+    data = json.loads(path.read_text("utf8"))
     require(data["digest"] == digest, "图形已过期，请运行 tools/render_rule_diagrams.py")
     target = re.search(r">= (\d+)", puml)[1]
     parts = []
@@ -219,4 +295,8 @@ def render(rule):
 
 if __name__ == "__main__":
     import sys
-    print(render(load(sys.argv[1])))
+    if sys.argv[1:] == ["--list"]:
+        for key, (title, *_) in registry().items():
+            print(key + "\t" + title)
+    else:
+        print(render(load(sys.argv[1])))

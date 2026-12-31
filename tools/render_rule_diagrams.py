@@ -14,7 +14,7 @@ def generate(jar):
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         (root / lab.STYLE).write_bytes(style.read_bytes())
-        for key in lab.REGISTRY:
+        for key in lab.registry():
             rule = lab.load(key)
             _, puml, _ = lab.views(rule)
             source, digest = lab.layout(puml)

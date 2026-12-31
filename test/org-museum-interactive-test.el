@@ -580,3 +580,19 @@
     (should (equal (buffer-string) "#+MUSEUM_RULE: m10\n"))
     (goto-char (point-min))
     (org-museum-rule)))
+
+(ert-deftest museum-rule-reads-registered-titles ()
+  (with-temp-buffer
+    (org-mode)
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (_prompt choices &rest _)
+                 (should (assoc "withdrawal · 异常提币模式" choices))
+                 (car (assoc "m10 · 事件金额阈值" choices)))))
+      (call-interactively #'org-museum-rule))
+    (should (equal (buffer-string) "#+MUSEUM_RULE: m10\n"))))
+
+(ert-deftest museum-rule-cannot-invoke-list-option ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "#+MUSEUM_RULE: --list")
+    (should-error (org-museum-rule) :type 'user-error)))

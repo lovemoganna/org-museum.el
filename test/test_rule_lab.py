@@ -2,6 +2,9 @@ import html
 import re
 import sys
 import unittest
+from unittest.mock import patch
+from tempfile import TemporaryDirectory
+import shutil
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -25,10 +28,9 @@ class Rules(unittest.TestCase):
 
     def test_bad_rules(self):
         for old, new in [
-                ("(= 新IP登录", "(= 未登记"), ("USDT", "USD"), ("过去24小时", "过去48小时"),
+                ("(= 新IP登录", "(= 未登记"),
                 ("(AND", "(OR"), ("新IP登录 true", "新IP登录 false"), ("(= 新IP登录", "(>= 新IP登录"),
-                ("| 账户 |", "| 设备 |"), ("| 本次提币 |", "| 本月 |"), ("| 申请时点 |", "| 明天 |"),
-                ("模拟登录会话", "另一账户"), ("20000)", "20000"), ("(OR", "(NOT"),
+                ("20000)", "20000"), ("(OR", "(NOT"),
                 ("(OR", "(eval"), ("20000", "true"), ("20000", "-1"), ("38000", "50001"),
                 ("新IP登录 true", "新设备登录 false"), ("true))))", "true)))) (print 1)")]:
             with self.subTest(old=old, new=new), self.assertRaises(ValueError):
@@ -49,10 +51,63 @@ class Rules(unittest.TestCase):
             self.assertNotIn("<script", result)
             self.assertIn('class="language-plantuml"', result)
         self.assertIn(">111</text>", lab.render(lab.compile_rule(other.replace("金额 100", "金额 111"), "m10")))
-        for a,b in [("币种一致 true", "币种一致 false"), ("AND", "OR"), ("USDT", "BTC"),
-                    ("事件×规则版本", "账户"), ("金额 100", "金额 501")]:
+        for a,b in [("币种一致 true", "币种一致 false"), ("AND", "OR"), ("金额 100", "金额 501")]:
             with self.assertRaises(ValueError):
                 lab.compile_rule(other.replace(a,b), "m10")
+
+    def test_registry_integrity(self):
+        original = lab.ATOMS.read_text("utf8")
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "atoms.org"
+            shutil.copy(lab.ATOMS.with_suffix(".sha256"), path.with_suffix(".sha256"))
+            with patch.object(lab, "ATOMS", path):
+                for a, b in [("USDT", "USD"), ("过去24小时", "过去48小时"),
+                             ("| 账户 |", "| 设备 |"), ("| 本次提币 |", "| 本月 |"),
+                             ("| 申请时点 |", "| 明天 |"), ("模拟登录会话", "另一账户"),
+                             ("| currency |", "| device |"), ("| ip |", "| device |"),
+                             ("| m10 |", "| ../m10 |"), ("| m10 |", "| withdrawal |"),
+                             ("| m10 | event", "| m10 | account")]:
+                    with self.subTest(change=b), self.assertRaises(ValueError):
+                        changed = original.replace(a, b, 1)
+                        self.assertNotEqual(changed, original)
+                        path.write_text(changed, encoding="utf8")
+                        lab.load("m10")
+                path.write_text(original.replace("| ", "|   "), encoding="utf8")
+                self.assertEqual(lab.load("m10")["scope"][0], "事件")
+
+    def test_org_only_reuse(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            for file in ["atoms.sha256", "m10.wbs.json", lab.STYLE]:
+                shutil.copy(lab.SOURCE.with_name(file), root / file)
+            catalog = lab.ATOMS.read_text("utf8") + "| lesson | event | 金额边界练习 | 500 |\n"
+            (root / "atoms.org").write_text(catalog, encoding="utf8")
+            other = lab.SOURCE.with_name("m10.org").read_text("utf8")
+            example = other.replace("事件金额阈值", "金额边界练习").replace("金额 100", "金额 200")
+            (root / "lesson.org").write_text(example, encoding="utf8")
+            with patch.object(lab, "ATOMS", root / "atoms.org"), patch.object(lab, "SOURCE", root / "withdrawal.org"):
+                result = lab.render(lab.load("lesson"))
+                self.assertIn('id="lab-lesson"', result)
+                self.assertEqual(result.count(">200</text>"), 2)
+                self.assertFalse((root / "lesson.wbs.json").exists())
+
+    def test_invalid_or_missing_evidence(self):
+        for old, new in [("T-1 | false", "T-1 | true"), ("unknown | unknown", "unknown | false"),
+                         ("| currency | amount |", "| ip | amount |"), ("#+NAME: checks", "#+NAME: samples")]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                lab.compile_rule(lab.SOURCE.with_name("m10.org").read_text("utf8").replace(old, new), "m10")
+
+    def test_checks_are_reproducible_at_endpoints(self):
+        original = lab.SOURCE.with_name("m10.org").read_text("utf8")
+        low = original.replace("金额 100", "金额 0")
+        high = original.replace("金额 100", "金额 500")
+        outside = original.replace("| true | T+1 | true |", "| true | 50000 | true |")
+        for example in [low, high, outside]:
+            with self.assertRaisesRegex(ValueError, "反例的金额超出教学范围"):
+                lab.compile_rule(example, "m10")
+        low = low.replace("| true | T-1 | false |", "| true | 0 | true |").replace("T-1", "T")
+        lab.compile_rule(low, "m10")
+        lab.compile_rule(high.replace("T+1", "T"), "m10")
 
     def test_opt_in(self):
         tag = "#+MUSEUM_RULE: withdrawal"

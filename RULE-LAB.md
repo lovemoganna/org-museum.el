@@ -20,7 +20,7 @@ Org Notes 的 143 篇 Org 中，3 篇提到提币或新设备。选择 notes/kno
 #+MUSEUM_RULE: withdrawal
 ```
 
-resources/labs/withdrawal.org 管理事实示例、受限规则与阈值。修改示例无须改规则。调整规则阈值只改 Lisp 中的一个整数。新原子、定义口径、主体范围变更需要同步审核 tools/rule_lab.py 的受信白名单和教学反例。当前登记两个业务场景，不开放任意谓词。
+resources/labs/withdrawal.org 管理事实示例、受限规则与阈值。修改示例无须改规则。调整规则阈值只改 Lisp 中的一个整数。新原子、定义口径、主体范围变更需要审核 atoms.org 的范围与原子表，并核对受影响的教学反例。当前登记两个业务场景，不开放任意谓词。
 
 布尔值或整数可为 unknown。金额范围为 0 至 50000 整数 USDT，阈值不可空。AND 遇假即假，OR 遇真即真，其余存在未知则未知。NOT 保留未知。未命中不代表安全。前端由 resources/labs/rule.js 本地计算，DuckDB 只用于独立测试。无脚本时保留嵌套静态树、Lisp 和 PlantUML 源码。正文既不执行 Lisp，也不执行 Babel。
 
@@ -51,3 +51,13 @@ python tools/render_rule_diagrams.py ../.utils/plantuml/plantuml.jar
 ```
 
 提交生成的 resources/labs/*.wbs.json。构建时核对样式与结构摘要，禁止使用过期布局。普通构建无需 Java。先用本地服务器托管构建目录，再分别运行 test/m10_browser.py 和 test/rule_browser.py，参数为对应的文章 URL。
+
+## 原子注册表与维护边界
+
+运行 M-x org-museum-rule-atoms 打开 resources/labs/atoms.org。注册表是引擎内受信的 Org 文件，网站文章只有规则引用权。范围表定义主体、粒度、时间与组合依据。原子表用范围和 ID 联合定位，账户的 amount 与事件的 amount 不能混用。规则表决定可选的文件名、范围、标题与上限。M-x org-museum-rule 直接从规则表读出选项和中文标题。
+
+- 日常写文章只插入一行引用。开发分支的文件需要在本分支引擎中加载。
+- 同范围新变体只需在 rules 表加一行，并在同目录创建同名 .org 文件。参考 m10.org。samples 写一行起始输入，checks 沿用同样的列顺序，最后一列写预期。T-1、T、T+1 代表围绕规则阈值的相对测试值。checks 须覆盖 true、false、unknown 和 T、T-1。阈值为零时改测 T、T+1。每项金额都须落在教学范围内。每个逻辑叶子只能引用一次。表达式由受限解析器读取，不运行 Lisp。
+- 同结构仅改变阈值时会自动复用已有布局。结构不同需重新生成图形。现有引擎只支持布尔条件、一个 USDT 整数阈值及可选的同币种前置条件。其他单位、任意关联、复杂依赖链均不在范围内。
+- 改动原子或范围后，校验会报告新摘要并暂停使用。请先核对来源、单位、时间口径与组合依据，再将已审核的摘要更新到 resources/labs/atoms.sha256 并复跑测试。摘要仅用来提示定义发生变化，不能替代人工审核。普通 Org 表格对齐、增加规则、修改示例与阈值均无需更新摘要。
+- python tools/rule_lab.py --list 检查登记表，python tools/rule_lab.py m10 预检具体规则。设置 MUSEUM_EMACS 后运行 python test/registry_reuse.py。在临时目录添加阈值 200 的练习，用 Emacs 自动选择、发布器装配和 Chromium 交互验证 199、200 和空值。该练习不会写入真实知识库。

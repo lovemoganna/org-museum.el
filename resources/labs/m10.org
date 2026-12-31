@@ -1,10 +1,10 @@
 #+TITLE: 事件金额阈值
-#+SCOPE: 事件 | 事件×规则版本 | 事件发生时 | 固定教学版本 V1，事件币种与规则币种匹配后才比较金额
 #+VERSION: 1
+#+INTRO: M10 · 固定规则版本 V1。把 100 改成 99，再清空金额。切换为异币种时不换算，不参与金额比较。未命中不代表安全。
 
-| ID | 原子 | 类型 | 单位 | 主体 | 粒度 | 时间 | 来源 | 定义 | 示例 |
-| currency | 币种一致 | bool | - | 事件 | 事件×规则版本 | 事件发生时 | M10 · Event 与 Rule | 事件币种与规则币种 USDT 相同 | true |
-| amount | 事件金额 | int | USDT | 事件 | 事件×规则版本 | 事件发生时 | M10 · Event | 仅取同币种事件金额，空值不补零 | 100 |
+#+NAME: samples
+| currency | amount |
+| true | 100 |
 
 #+begin_src lisp :eval never
 (事件金额阈值
@@ -12,3 +12,12 @@
     (= 币种一致 true)
     (>= 事件金额 100)))
 #+end_src
+
+#+NAME: checks
+| currency | amount | 预期 |
+| true | T-1 | false |
+| true | T | true |
+| true | T+1 | true |
+| false | T+1 | false |
+| true | unknown | unknown |
+| unknown | T-1 | unknown |

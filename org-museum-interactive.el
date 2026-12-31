@@ -954,20 +954,42 @@
         (message "直接修改数字，在声明行按 C-c C-c 复算"))
        (t (user-error "请将光标放在数值列、声明行或空行")))))
 
+(defun org-museum--rule-tool (argument)
+  "Run the same trusted registry reader used for publishing."
+  (let ((script (expand-file-name "rule_lab.py" (file-name-directory org-museum--preview-script)))
+        (coding-system-for-read 'utf-8))
+    (with-temp-buffer
+      (unless (equal 0 (call-process (or (bound-and-true-p org-museum-source-sync-python) "python")
+                                     nil '(t t) nil "-X" "utf8" script argument))
+        (user-error "规则校验失败 %s" (car (last (split-string (buffer-string) "\n" t)))))
+      (buffer-string))))
+
+(defun org-museum--choose-rule ()
+  (let* ((choices
+          (mapcar (lambda (line)
+                    (pcase-let ((`(,key ,title) (split-string line "\t")))
+                      (cons (format "%s · %s" key title) key)))
+                  (split-string (org-museum--rule-tool "--list") "[\r\n]+" t)))
+         (label (completing-read "教学规则 " choices nil t)))
+    (cdr (assoc label choices))))
+
+(defun org-museum-rule-atoms ()
+  "Open the local curated atom and rule tables."
+  (interactive)
+  (find-file (expand-file-name "../resources/labs/atoms.org"
+                               (file-name-directory org-museum--preview-script))))
+
 (defun org-museum-rule (&optional choice)
   "Insert a registered rule on a blank line, or validate an existing reference."
-  (interactive)
+  (interactive (list 'ask))
   (unless (derived-mode-p 'org-mode) (user-error "请在 Org 正文使用"))
   (let* ((case-fold-search t)
          (existing (save-excursion
                      (beginning-of-line)
                      (when (looking-at "[ \t]*#\\+MUSEUM_RULE:[ \t]*\\(.*\\)$")
                        (string-trim (match-string-no-properties 1)))))
-         (key (or existing choice
-                  (when (called-interactively-p 'interactive)
-                    (completing-read "教学规则 " '("withdrawal" "m10") nil t))
-                  "withdrawal"))
-         (script (expand-file-name "rule_lab.py" (file-name-directory org-museum--preview-script))))
+         (key (or existing (if (eq choice 'ask) (org-museum--choose-rule)
+                             (or choice "withdrawal")))))
     (unless (or existing (and (not (org-in-block-p '("src" "example" "export")))
                               (save-excursion (beginning-of-line) (looking-at-p "[ \t]*$"))))
       (user-error "请在正文空行插入"))
@@ -976,11 +998,9 @@
         (goto-char (point-min))
         (when (re-search-forward "^[ \t]*#\\+MUSEUM_RULE:" nil t)
           (user-error "本文已有规则引用"))))
-    (with-temp-buffer
-      (let ((coding-system-for-read 'utf-8))
-        (unless (equal 0 (call-process (or (bound-and-true-p org-museum-source-sync-python) "python")
-                                       nil '(t t) nil "-X" "utf8" script key))
-          (user-error "规则校验失败 %s" (car (last (split-string (buffer-string) "\n" t)))))))
+    (unless (and key (string-match-p "\\`[a-z][a-z0-9_]*\\'" key))
+      (user-error "无效的规则标识"))
+    (org-museum--rule-tool key)
     (unless existing
       (beginning-of-line)
       (unless (or (bobp) (save-excursion (forward-line -1) (looking-at-p "[ \t]*$")))
