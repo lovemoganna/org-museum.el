@@ -389,12 +389,33 @@
      ((org-museum--table-marker) (org-museum--preview-current-table))
      (t (org-museum--preview-lab)))))
 
+(defun org-museum--previous-window-query (block)
+  "Read the preceding visible SQL source only, never resolve Babel references."
+  (save-excursion
+    (goto-char (org-element-property :post-affiliated block))
+    (unless (re-search-backward "^[ \t]*#\\+begin_src[ \t]+\\(?:sql\\|duckdb\\)\\b" nil t)
+      (user-error "未找到上一段 SQL"))
+    (let* ((previous (org-museum-sql--at-point))
+           (opts (and previous (org-museum-sql--read previous))))
+      (unless (and previous (not (equal (cdr (assoc ":run" opts)) "no"))
+                   (member (cdr (assoc ":dataset" opts)) '(nil "employees"))
+                   (not (assoc ":expect-error" opts))
+                   (not (cl-some (lambda (node)
+                                   (or (org-element-property :commentedp node)
+                                       (member "noexport" (org-element-property :tags node))))
+                                 (org-element-lineage previous))))
+        (user-error "上一段 SQL 需为可运行的公开员工样例"))
+      (org-remove-indentation (org-element-property :value previous)))))
+
 (defun org-museum--preview-sql (block)
   (let* ((options (org-museum-sql--read block))
          (body (org-element-property :value block))
          (case-fold-search t)
          (payload (json-encode
                    (list (cons 'sql (org-remove-indentation body))
+                         (cons 'previous (when (and (assoc ":window" options)
+                                                    (not (equal (cdr (assoc ":run" options)) "no")))
+                                           (org-museum--previous-window-query block)))
                          (cons 'language (downcase (org-element-property :language block)))
                          (cons 'run (cdr (assoc ":run" options)))
                          (cons 'dataset (cdr (assoc ":dataset" options)))

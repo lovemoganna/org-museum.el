@@ -79,13 +79,14 @@ The validated, disposable note-assets directory contains no indexed pages."
              (dataset (cdr (assoc ":dataset" options)))
              (run (cdr (assoc ":run" options)))
              (expected-error (assoc ":expect-error" options)))
-        (if (or dataset expected-error (equal run "no"))
+        (if (or dataset expected-error (assoc ":window" options) (equal run "no"))
             (replace-regexp-in-string
              "<pre[^>]*>"
              (lambda (tag)
                (concat (substring tag 0 -1)
                        (if (equal run "no") " data-museum-run=\"no\">"
                          (concat (when dataset (format " data-museum-dataset=\"%s\"" dataset))
+                                 (when (assoc ":window" options) " data-museum-window=\"compare\"")
                                  (when expected-error " data-museum-expect-error=\"duplicate-key\"")
                                  ">"))))
              output t t)

@@ -9,6 +9,7 @@
 (defconst org-museum-sql--options
   '((":run" "yes" "no")
     (":dataset" "employees" "accounts" "fiat" "students" "customers" "orders")
+    (":window" "compare")
     (":expect-error" "duplicate-key")))
 
 (defun org-museum-sql--block-p (block)
@@ -83,14 +84,21 @@
            (off (equal (cdr (assoc ":run" options)) "no"))
            (data (cdr (assoc ":dataset" options)))
            (expected (assoc ":expect-error" options))
+           (window (assoc ":window" options))
+           (frames (if window "移除窗口对照" "对照上一段 ROWS 窗口"))
            (toggle (if off "启用网页运行" "仅展示，关闭运行"))
            (expect (if expected "取消预期错误" "预期主键冲突"))
            (choice (completing-read
                     (format "SQL · %s · 数据 %s：" (if off "仅展示" "可运行") (or data "自动"))
-                    (list toggle "预览当前 SQL" "选择样例数据" expect "检查全文") nil t nil nil toggle)))
+                    (append (list toggle "预览当前 SQL" "选择样例数据" expect "检查全文")
+                            (when (or window (and (not off) (string-match-p "range[ \t\n]+between" (downcase (org-element-property :value block)))))
+                              (list frames))) nil t nil nil toggle)))
       (cond
        ((equal choice "预览当前 SQL") (org-museum-interactive-preview))
        ((equal choice "检查全文") (org-museum-sql-check))
+       ((equal choice frames)
+        (org-museum-sql--set block ":window" (unless window "compare"))
+        (message "已更新窗口对照，预览时核对相邻查询"))
        ((equal choice toggle)
         (org-museum-sql--set block ":run" (unless off "no"))
         (message (if off "已启用网页运行" "仅展示，已保留复制和折叠")))

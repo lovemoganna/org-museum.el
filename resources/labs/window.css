@@ -1,0 +1,34 @@
+.window-lab{--accent:var(--museum-accent,currentColor);margin:1.3em 0 2em;border-block:1px solid color-mix(in srgb,currentColor 22%,transparent);font-variant-numeric:tabular-nums}
+.window-lab summary{cursor:pointer;padding:1em 0;font-weight:650}
+.window-lab summary span,.wf-cutoff span,.wf-scale,.window-lab small{font-size:.83em;font-weight:400;opacity:.78}
+.window-lab summary span{float:right}
+.wf-body{padding:.5em 0 1.2em}
+.wf-controls,.wf-cutoff,.wf-scale{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:1em 0}
+.wf-cutoff,.wf-scale{justify-content:space-between}
+.wf-scale{margin:0}
+.window-lab input,.window-lab select,.window-lab button{font:inherit;color:inherit;background:transparent;border:1px solid color-mix(in srgb,currentColor 30%,transparent);border-radius:5px;padding:.25em .65em}
+.window-lab select option{color:CanvasText;background:Canvas}
+.window-lab button,.window-lab select{cursor:pointer;font-size:.9em}
+.window-lab button:hover,.window-lab .wf-changing{background:color-mix(in srgb,var(--accent) 11%,transparent)}
+.window-lab input[type=range]{width:100%;padding:0;margin:0;accent-color:var(--accent);cursor:ew-resize}
+.window-lab table{width:100%;margin:.8em 0;border-collapse:collapse;display:table}
+.window-lab :is(td,th){padding:.45em .7em;text-align:right;border:0;border-bottom:1px solid color-mix(in srgb,currentColor 15%,transparent)}
+.window-lab .wf-out{opacity:.62}
+.window-lab .wf-in,.window-lab tfoot{font-weight:650}
+.window-lab tfoot{font-size:1.15em}
+.wf-note{font-size:.95em;line-height:1.65}
+
+.window-lab .wf-body{font-size:16px;line-height:1.65}
+.window-lab summary{font-size:17px}
+.wf-controls span{margin-left:auto;font-size:.85em}
+.wf-track{position:relative;margin:32px 8px 0;height:24px;background:color-mix(in srgb,currentColor 5%,transparent)}
+.wf-track span,.wf-point,.wf-band{position:absolute}
+.wf-track span{top:-24px;transform:translateX(-50%);font-size:13px;white-space:nowrap}
+.wf-band{inset-block:0;background:color-mix(in srgb,var(--accent) 18%,transparent);border-inline:1px dashed var(--accent)}
+.wf-point{width:9px;height:9px;border-radius:50%;top:50%;transform:translate(-50%,-50%);background:currentColor}
+.wf-move{background:var(--accent);outline:2px solid var(--accent);outline-offset:3px;z-index:1}
+.window-lab .wf-out{opacity:.76}
+.window-lab .wf-changing th{color:var(--accent)}
+[data-theme=dark] .window-lab input[type=time]{color-scheme:dark}
+.window-lab .wf-body table :is(th,td){font-size:14px}
+.window-lab .wf-body tfoot td{font-size:18px}

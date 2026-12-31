@@ -132,3 +132,31 @@
     (goto-char 1)
     (cl-letf (((symbol-function 'org-museum--serve-preview) (lambda (&rest _) (ert-fail "Sent ambiguous draft"))))
       (should-error (org-museum-interactive-preview) :type 'user-error))))
+
+(ert-deftest museum-sql-window-toggle-preview ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "* A\n#+begin_src sql\nSELECT 1;\n#+end_src\nprivate\n* B\n"
+            "#+begin_src sql :exports code\nSELECT 'range between';\n#+end_src\n")
+    (search-backward "SELECT")
+    (let ((original (buffer-string)) captured)
+      (museum-test--sql-menu "对照上一段 ROWS 窗口")
+      (should (string-search ":window compare" (buffer-string)))
+      (cl-letf (((symbol-function 'browse-url) #'ignore)
+                ((symbol-function 'org-museum--serve-preview)
+                 (lambda (text _mode)
+                   (setq captured (json-read-from-string text))
+                   "http://127.0.0.1/test")))
+        (org-museum-interactive-preview)
+        (should (equal "SELECT 1;" (string-trim (alist-get 'previous captured))))
+        (should-not (string-search "private" (json-encode captured))))
+      (museum-test--sql-menu "移除窗口对照")
+      (should (equal original (buffer-string))))))
+
+(ert-deftest museum-sql-window-no-hidden-query ()
+  (dolist (header '("* A :noexport:\n#+begin_src sql" "* A\n#+begin_src sql :run no"))
+    (with-temp-buffer
+      (org-mode)
+      (insert header "\nSELECT 1;\n#+end_src\n* B\n#+begin_src sql :window compare\nSELECT 2;\n#+end_src\n")
+      (search-backward "SELECT")
+      (should-error (org-museum-interactive-preview) :type 'user-error))))

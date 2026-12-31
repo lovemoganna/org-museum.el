@@ -938,7 +938,75 @@ def format_sql_batch(queries, engine: Path, timeout=90):
     return dict(zip(queries, result))
 
 
-def format_article_sql(site: Path, engine: Path):
+def window_panel(queries, events):
+    """Recognize only the taught frames. Never infer members from result totals."""
+    if len(queries) != 2:
+        raise Invalid("需要一组窗口查询")
+    common = r"selectevent_id,event_at,change_amount,sum\(change_amount\)over\(orderbyevent_at"
+    end = r"precedingandcurrentrow\)as{}fromdemo_eventswhereid=1orderbyevent_at,event_id;?"
+    frames = [r",event_idrowsbetween2", r"rangebetweeninterval'1hour'"]
+    for sql, frame, alias in zip(queries, frames, ("last_three_sum", "last_hour_sum")):
+        text = re.sub(r"(?m)^[ \t]*--[^\n]*", "", sql).strip().lower()
+        if not re.fullmatch(common + frame + end.format(alias), re.sub(r"\s+", "", text)):
+            raise Invalid("窗口对照需要相邻的最近三笔和一小时查询，请核对原始 SQL")
+    rows = [r for r in events if r[1] == 1]
+    if (len(rows) < 3 or any(type(r[0]) is not int or type(r[3]) is not int or
+                            not isinstance(r[2], str) or not re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", r[2])
+                            for r in rows) or len({r[0] for r in rows}) != len(rows)
+            or len({r[2][:10] for r in rows}) != 1):
+        raise Invalid("窗口对照需要同日流水、唯一编号和完整的时间与金额")
+    rows.sort(key=lambda r: (r[2], r[0]))
+    payload = json.dumps(dict(sql=queries, rows=rows), ensure_ascii=False, allow_nan=False)
+    return '<div data-window-pair="' + html.escape(payload) + '"></div>'
+
+
+def verify_window_events(root, events):
+    """Read only literal VALUES from the shared lesson, never execute setup SQL."""
+    notes = list((root / "notes/programming/duckdb-practice-data").glob("*.org"))
+    if len(notes) != 1:
+        raise Invalid("未找到唯一的 DuckDB 共享初始化笔记")
+    source = notes[0].read_text(encoding="utf-8-sig")
+    views = re.findall(r"CREATE OR REPLACE TEMP VIEW demo_events AS\s+SELECT \* FROM \(VALUES\s+(.*?)\)\s*t\(event_id, id, event_at, change_amount\);", source, re.S | re.I)
+    if len(views) != 1:
+        raise Invalid("共享流水格式变化，请核对数据")
+    rows = []
+    for line in views[0].strip().splitlines():
+        match = re.fullmatch(r"\s*\((\d+),\s*(\d+),\s*TIMESTAMP '([^']+)',\s*(-?\d+)\),?\s*", line)
+        if not match:
+            raise Invalid("共享流水必须是逐行字面量")
+        rows.append([int(match[1]), int(match[2]), match[3], int(match[4])])
+    if rows != events:
+        raise Invalid("共享初始化流水与网页样例不一致")
+
+
+def install_windows(doc, engine, prefix, root=None):
+    if 'data-museum-window="compare"' not in doc:
+        return doc
+    events = json.loads(sample_database(engine))["employees"]["demo_events"][1]
+    if root is not None:
+        verify_window_events(root, events)
+    previous = None
+    inserts = []
+    for block in SQL_BLOCK.finditer(doc):
+        if 'data-museum-window="compare"' in block[1]:
+            pair = [previous, block]
+            if any(not b or 'data-museum-dataset="employees"' not in b[1] or
+                   'data-museum-run="no"' in b[1] or 'data-museum-expect-error' in b[1] for b in pair):
+                raise Invalid("窗口对照需要两条可运行的 employees 查询")
+            panel = window_panel([html.unescape(b[3]) for b in pair], events)
+            close = re.match(r"\s*</div>", doc[block.end():])
+            inserts.append((block.end() + (close.end() if close else 0), panel))
+        previous = block
+    if not inserts:
+        raise Invalid("未定位到窗口对照代码块")
+    for pos, panel in reversed(inserts):
+        doc = doc[:pos] + panel + doc[pos:]
+    head = (f'<link rel="stylesheet" href="{prefix}/window.css">\n'
+            f'<script type="module" src="{prefix}/window.js"></script>\n')
+    return doc.replace("</head>", head + "</head>", 1)
+
+
+def format_article_sql(site: Path, engine: Path, root=None):
     """Format in one offline pass. No reader-side JS or database is required."""
     pages, queries = [], {}
     for path in sorted((site / "pages").rglob("*.html")):
@@ -979,6 +1047,15 @@ def format_article_sql(site: Path, engine: Path):
     for path in pages:
         text = path.read_text("utf-8")
         updated = SQL_BLOCK.sub(replace, text)
+        if 'data-museum-window="compare"' in updated and 'data-window-pair=' not in updated:
+            assets = site / "resources/labs"
+            assets.mkdir(parents=True, exist_ok=True)
+            for name in ("window.js", "window.css"):
+                shutil.copyfile(engine / "resources/labs" / name, assets / name)
+            try:
+                updated = install_windows(updated, engine, Path(os.path.relpath(assets, path.parent)).as_posix(), root)
+            except Invalid as exc:
+                print(f"窗口对照已停用 {path.name}: {exc}", file=sys.stderr)
         if updated != text:
             path.write_bytes(updated.encode("utf-8"))
 
@@ -1138,7 +1215,7 @@ def build(root: Path, engine: Path, output: Path, emacs: str):
                 current["assets"] = list(merged.values())
                 (candidate / "assets.json").write_text(json.dumps(current, ensure_ascii=False), encoding="utf-8")
         refresh_legacy_shells(candidate, preserved)
-        format_article_sql(candidate, engine)
+        format_article_sql(candidate, engine, root)
         inject_labs(root, engine, candidate, records)
         install_practice(root, engine, candidate, records)
         check_site(candidate, records)

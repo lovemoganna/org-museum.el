@@ -99,13 +99,21 @@ WHOLE_UNITS CRYPTO_TRANSACTIONS CRYPTO_ORDER_ID EXCHANGE_RATES RATE
 `.trim().split(/\s+/));
 
 let loadedGroup;
-async function seed(group) {
+async function seed(group, change) {
   if (loadedGroup === group) return;
   if (loadedGroup) throw Error('切换样例需要新的数据库。');
   const response = await fetch(new URL('datasets.json', self.location.href));
   if (!response.ok) throw Error('无法加载离线样例。');
   const groups = await response.json();
   if (!Object.hasOwn(groups, group)) throw Error('未知示例数据集。');
+  if (change) {
+    if (group !== 'employees' || !Number.isSafeInteger(change.id) ||
+        typeof change.time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(change.time))
+      throw Error('流水时间无效');
+    const events = groups.employees.demo_events[1].filter(r => r[0] === change.id && r[1] === 1);
+    if (events.length !== 1) throw Error('找不到唯一流水');
+    events[0][2] = events[0][2].slice(0,11) + change.time;
+  }
   for (const [name, [schema, rows]] of Object.entries(groups[group])) {
     const fields = schema.split(',');
     if (!/^[a-z_]+$/.test(name) ||
@@ -591,7 +599,7 @@ self.onmessage = async ({data:{prepare,sql,data,parquet,excel,json,icu,eh}}) => 
       } catch (e) { throw atStep(e, part, multiple); }
     });
     if (state.transaction) throw Error('请用 COMMIT 或 ROLLBACK 结束事务。');
-    if (group) await seed(group);
+    if (group) await seed(group, data?.windowEvent);
     for (const [name, schema] of Object.entries(schemas)) {
       if (!data || !Object.hasOwn(data, name)) continue;
       connection.query('CREATE TABLE ' + name + '(' + schema + ')');
@@ -621,6 +629,15 @@ self.onmessage = async ({data:{prepare,sql,data,parquet,excel,json,icu,eh}}) => 
       }
     }
     const reply = multiple ? {results} : results[0];
+    // Trusted diagnostics only. No SQL fragments or identifiers from the client.
+    if (data?.windowEvent && group === 'employees' && multiple) {
+      reply.frames = readTable(`SELECT event_id,
+        string_agg(CAST(event_id AS VARCHAR), ',') OVER
+          (ORDER BY event_at, event_id ROWS BETWEEN 2 PRECEDING AND CURRENT ROW),
+        string_agg(CAST(event_id AS VARCHAR), ',') OVER
+          (ORDER BY event_at RANGE BETWEEN INTERVAL '1 hour' PRECEDING AND CURRENT ROW)
+        FROM demo_events WHERE id=1 ORDER BY event_at,event_id`).rows;
+    }
     if (files.size) {
       const formats = [];
       if (plan.some(s => s.path && !s.parquet && !s.excel && !s.json)) formats.push('CSV');

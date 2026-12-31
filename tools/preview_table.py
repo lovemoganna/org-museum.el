@@ -8,7 +8,7 @@ import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from museum_pipeline import (DATASETS, SQL_RUNTIME, Invalid, format_sql_batch, metadata, lab_anchor,
+from museum_pipeline import (window_panel, DATASETS, SQL_RUNTIME, Invalid, format_sql_batch, metadata, lab_anchor,
                              sample_database, sql_context, sql_dataset)
 
 ASSETS = Path(__file__).resolve().parents[1] / "resources" / "labs"
@@ -62,7 +62,7 @@ small {color:var(--museum-text-muted)}
 
 
 ENGINE = ASSETS.parents[1]
-SQL_FILES = {"org-museum.css", "org-museum-theme.js", "highlight.min.js",
+SQL_FILES = {"labs/window.js", "labs/window.css", "org-museum.css", "org-museum-theme.js", "highlight.min.js",
              "highlight.monokai.min.css", "fonts/NotoSansCJKsc-VF-v2.004.woff2",
              "fonts/VictorMono-Roman-v1.564.woff2", "fonts/VictorMono-Italic-v1.564.woff2"}
 SQL_FILES.update("labs/" + name for name in SQL_RUNTIME if name.endswith((".js", ".wasm")))
@@ -100,12 +100,18 @@ def render_sql(text, nonce, route):
         shown = sql if len(sql) > 12000 else format_sql_batch([sql], ENGINE, timeout=3)[sql]
     except (OSError, subprocess.TimeoutExpired, Invalid, ValueError):
         raise Invalid("SQL 格式化失败，请检查 Node.js 和本地发布器") from None
+    panel = assets = ""
+    if data.get("previous") and not disabled:
+        if group != "employees" or data.get("expected") or not isinstance(data["previous"], str):
+            raise Invalid("请使用可运行的 employees 窗口查询")
+        panel = window_panel([data["previous"], sql], json.loads(sample_database(ENGINE))["employees"]["demo_events"][1])
+        assets = f'<link rel="stylesheet" href="{route}/labs/window.css"><script type="module" src="{route}/labs/window.js"></script>'
     hint = "仅展示" if disabled else "点击「运行」执行" + (f" · 示例数据 {group}" if group else "")
     if not disabled and data.get("expected"):
         hint += " · 预期主键冲突"
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SQL 本地预览 · Org Museum</title>
+<title>SQL 本地预览 · Org Museum</title>{assets}
 <link rel="stylesheet" href="{route}/highlight.monokai.min.css">
 <link rel="stylesheet" href="{route}/org-museum.css">
 <style>
@@ -117,7 +123,7 @@ body.preview {{display:flow-root;margin:0;padding:0;min-height:100vh}}
 </style></head><body class="preview"><main id="content" class="article-container">
 <header><h1>SQL 本地预览</h1><p>{hint} · 修改不会写回笔记 · 下次预览时失效，最长 10 分钟</p></header>
 <div class="org-src-container"><pre class="src src-{lang}"{attrs}><code class="language-sql">{html.escape(shown)}</code></pre></div>
-</main><script src="{route}/highlight.min.js"></script>
+{panel}</main><script src="{route}/highlight.min.js"></script>
 <script src="{route}/org-museum-theme.js"></script>
 <script nonce="{nonce}">
 const pre = document.querySelector("pre.src"), code = pre.querySelector("code");
