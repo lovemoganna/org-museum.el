@@ -91,9 +91,14 @@
            (choice (completing-read
                     (format "SQL · %s · 数据 %s：" (if off "仅展示" "可运行") (or data "自动"))
                     (append (list toggle "预览当前 SQL" "选择样例数据" expect "检查全文")
+                            (when (save-excursion
+                                    (org-back-to-heading-or-point-min t)
+                                    (looking-at-p "^\\* [A-I][0-9][0-9] · "))
+                              (list "复核当前案例"))
                             (when (or window (and (not off) (string-match-p "range[ \t\n]+between" (downcase (org-element-property :value block)))))
                               (list frames))) nil t nil nil toggle)))
       (cond
+       ((equal choice "复核当前案例") (org-museum-sql-review))
        ((equal choice "预览当前 SQL") (org-museum-interactive-preview))
        ((equal choice "检查全文") (org-museum-sql-check))
        ((equal choice frames)

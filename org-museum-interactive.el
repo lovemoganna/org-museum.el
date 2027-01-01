@@ -640,7 +640,9 @@
         (overlay-put o 'display (propertize "- 状态：" 'face 'warning)))
       (overlay-put o 'after-string
                    (propertize (concat "  ⚠ " (alist-get 'message issue)
-                                       " · M-x org-museum-model-review") 'face 'warning))
+                                       (if (eq t (alist-get 'sql issue))
+                                           " · M-x org-museum-sql-review"
+                                         " · M-x org-museum-model-review")) 'face 'warning))
       (overlay-put o 'help-echo "原文和核验记录不一致，保存不会修改原文。"))))
 
 (defun org-museum--apply-model-stamps (rows)
@@ -806,6 +808,12 @@
                       (cl-decf (gethash (cdr item) previous))
                     (push item changed)))
                 ;; A referenced rule can change without a declaration edit.
+                (when (save-excursion
+                        (goto-char (point-min))
+                        (re-search-forward "^# MUSEUM_SQL_REVIEW:\\|^\\* [A-I][0-9][0-9] · " nil t))
+                  (push (list (point-min) (cons 'sql t)
+                              (cons 'review (buffer-substring-no-properties (point-min) (point-max))))
+                        changed))
                 (when (org-museum--model-buffer-p)
                   (push (list (point-min)
                               (cons 'review (buffer-substring-no-properties (point-min) (point-max))))
@@ -829,6 +837,71 @@
     (org-museum--check-saved-experiments)))
 
 (add-hook 'org-mode-hook #'org-museum--enable-labs 91)
+
+(defun org-museum--confirm-sql-review (source tick item)
+  (unless (buffer-live-p source) (user-error "原笔记已关闭"))
+  (with-current-buffer source
+    (unless (= tick (buffer-chars-modified-tick))
+      (user-error "笔记已修改，请重新复核"))
+    (save-restriction
+      (widen)
+      (save-excursion
+        (goto-char (point-min))
+        (forward-line (alist-get 'line item))
+        (atomic-change-group
+          (when (eq t (alist-get 'replace item))
+            (delete-region (point) (line-beginning-position 2)))
+          (insert (alist-get 'stamp item) "\n")))))
+  (quit-window t)
+  (message "已更新 %s 复核记录，笔记尚未保存" (alist-get 'key item)))
+
+(defun org-museum--present-sql-review (source tick reply)
+  (if-let* ((error-text (alist-get 'error reply)))
+      (message "未更新记录：%s" error-text)
+    (let ((item (alist-get 'case reply)))
+      (pop-to-buffer (generate-new-buffer (format "*SQL 复核 %s*" (alist-get 'key item))))
+      (insert (alist-get 'report reply))
+      (goto-char (point-min))
+      (special-mode)
+      (setq-local header-line-format " 对照原文与实跑结果，确认符合预期后按 C-c C-c 写回记录    q 退出    不自动判定")
+      (use-local-map (copy-keymap special-mode-map))
+      (local-set-key (kbd "C-c C-c")
+                     (lambda () (interactive)
+                       (org-museum--confirm-sql-review source tick item))))))
+
+;;;###autoload
+(defun org-museum-sql-review ()
+  "Run only this numbered case in the local browser. Never save the note."
+  (interactive)
+  (save-restriction
+    (widen)
+    (let* ((source (current-buffer))
+           (tick (buffer-chars-modified-tick))
+           (default-directory (file-name-directory org-museum--preview-script))
+           (log (generate-new-buffer " *SQL review*"))
+           (proc (make-process
+                  :name "museum-sql-review" :buffer log :noquery t
+                  :connection-type 'pipe :coding 'utf-8-unix
+                  :command (list (or (bound-and-true-p org-museum-source-sync-python) "python")
+                                 "-X" "utf8" (expand-file-name "lab_author.py"))
+                  :sentinel
+                  (lambda (process _)
+                    (when (memq (process-status process) '(exit signal))
+                      (unwind-protect
+                          (condition-case nil
+                              (let ((reply (with-current-buffer log
+                                             (json-parse-string (buffer-string) :object-type 'alist))))
+                                (org-museum--present-sql-review source tick reply))
+                            (error (message "未完成 SQL 复核，请检查本地环境")))
+                        (kill-buffer log)))))))
+      (process-send-string
+       proc (json-encode
+             (list (cons 'reviewSql t) (cons 'line (line-number-at-pos))
+                   (cons 'emacs (expand-file-name invocation-name invocation-directory))
+                   (cons 'source (buffer-substring-no-properties (point-min) (point-max))))))
+      (process-send-eof proc)
+      (message "正在本地运行当前 SQL 案例…")
+      proc)))
 
 (defun org-museum--author (args &optional locate)
   "Consult the local publisher over stdin without saving the note."

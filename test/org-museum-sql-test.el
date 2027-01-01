@@ -160,3 +160,14 @@
       (insert header "\nSELECT 1;\n#+end_src\n* B\n#+begin_src sql :window compare\nSELECT 2;\n#+end_src\n")
       (search-backward "SELECT")
       (should-error (org-museum-interactive-preview) :type 'user-error))))
+
+(ert-deftest museum-sql-review-needs-current-snapshot ()
+  (with-temp-buffer
+    (insert "* C01 · test\n# old\nSQL\n")
+    (let ((tick (buffer-chars-modified-tick))
+          (item '((line . 1) (replace . t) (stamp . "# new") (key . "C01"))))
+      (cl-letf (((symbol-function 'quit-window) #'ignore))
+        (org-museum--confirm-sql-review (current-buffer) tick item)
+        (should (equal (buffer-string) "* C01 · test\n# new\nSQL\n"))
+        (should-error (org-museum--confirm-sql-review (current-buffer) tick item)
+                      :type 'user-error)))))

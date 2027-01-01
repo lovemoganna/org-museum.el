@@ -864,6 +864,76 @@ def model_reviews(text, meta):
     return [item for item in reviews.values() if item["old"] != item["stamp"]]
 
 
+# Fixed published series. Removing a stamp or a whole case must not silence review.
+SQL_SERIES = {
+    "8a84eb3c-c50b-454d-97e7-608b62581a12": ("A", 18),
+    "e6cb4a2d-2f8a-4fbc-9c10-4a7435161ed2": ("B", 18),
+    "7df67520-fcac-4c02-8be1-4bbca571652f": ("C", 13),
+    "9ec22c71-9a75-4dbe-a2a9-f11330a75c32": ("D", 10),
+    "4bca6f89-9652-4c12-82ae-c064e9773e55": ("E", 16),
+    "d53fb753-4e53-4bd9-9618-4bdaaf5ff423": ("F", 15),
+    "b6aef194-ec34-4a88-a571-e516cf7c1a62": ("G", 14),
+    "25d17348-5017-48c7-b48c-3af6e165f441": ("H", 12),
+    "f2d24e3f-2135-4ae2-bf12-a1e6330135e7": ("I", 10),
+}
+
+SQL_STAMP = "# MUSEUM_SQL_REVIEW: "
+
+
+def sql_cases(text, meta):
+    """Parse the flat, numbered practical chapters only. No Babel evaluation."""
+    wiki = meta.get("WIKI_ID")
+    if wiki not in SQL_SERIES:
+        return []
+    prefix, count = SQL_SERIES[wiki]
+    if re.search(r"(?im)^[ \t]*(?:#\+property:\s*header-args|:header-args:|#\+headers?:)", text):
+        raise Invalid("SQL 专题暂不支持继承参数，请在 SQL 块首行声明网页参数")
+    required = {f"{prefix}{i:02}" for i in range(1, count + 1)}
+    lines = text.splitlines()
+    starts = [i for i, line in enumerate(lines) if line.startswith("* ")] + [len(lines)]
+    fixtures = json.loads(sample_database(Path(__file__).resolve().parents[1]))
+    out = []
+    for start, end in zip(starts, starts[1:]):
+        key = lines[start][2:].split(" ", 1)[0]
+        if not re.fullmatch(r"[A-I]\d\d", key):
+            continue
+        where = f"第 {start+1} 行 {key}"
+        if key not in required:
+            raise Invalid(where + " 编号重复或不属于本章")
+        required.remove(key)
+        body = lines[start+1:end]
+        stamps = [i for i, line in enumerate(body) if line.startswith("# MUSEUM_SQL_REVIEW:")]
+        if stamps and stamps != [0]:
+            raise Invalid(where + " 复核记录应仅在标题下一行出现一次")
+        begin = [i for i, line in enumerate(body) if re.match(r"(?i)^\s*#\+begin_src\b", line)]
+        stop = [i for i, line in enumerate(body) if re.fullmatch(r"(?i)\s*#\+end_src\s*", line)]
+        if len(begin) != 1 or len(stop) != 1 or begin[0]+1 >= stop[0]:
+            raise Invalid(where + " 需要一个完整的 SQL 块")
+        a, b = begin[0], stop[0]
+        if not re.match(r"(?i)^\s*#\+begin_src\s+(sql|duckdb)\b", body[a]):
+            raise Invalid(where + " 需要 SQL 源块")
+        expected = "\n".join(body[b+1:]).strip()
+        if not re.match(r"^(第一条查询)?预期", expected):
+            raise Invalid(where + " 请保留块后的预期说明")
+        sql = "\n".join(body[a+1:b])
+        dataset = re.search(r"(?i)\s:dataset\s+(\S+)", body[a])
+        group = dataset[1] if dataset else sql_dataset(sql)
+        payload = [wiki, key, body[a:b+1], expected, group, fixtures.get(group)]
+        stamp = SQL_STAMP + "v1-" + hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+        out.append(dict(key=key, line=start+1, source=start+a+2, end=end, expected=expected,
+                        stamp=stamp, replace=bool(stamps), pending=not stamps or body[0] != stamp))
+    if required:
+        raise Invalid("缺少 SQL 案例 " + "、".join(sorted(required)))
+    return out
+
+
+def check_sql_reviews(text, meta):
+    pending = [c for c in sql_cases(text, meta) if c["pending"]]
+    if pending:
+        raise Invalid(f"第 {pending[0]['line']} 行 SQL 待复核 " +
+                      "、".join(c["key"] for c in pending) + "，请运行 M-x org-museum-sql-review")
+
+
 def check_model_reviews(text, meta):
     pending = model_reviews(text, meta)
     if pending:
@@ -898,6 +968,7 @@ def validate(root: Path, *, local_files=None):
         privacy(text, relative)
         meta = metadata(text)
         check_model_reviews(text, meta)
+        check_sql_reviews(text, meta)
         for key in ("TITLE", "WIKI_ID", "CATEGORY", "DATE", "FILETAGS", "SOURCE", "INGEST_ID"):
             if not meta.get(key):
                 raise Invalid(f"org: missing {key} in {relative}")
@@ -1283,9 +1354,13 @@ def build(root: Path, engine: Path, output: Path, emacs: str):
         for path in (source / "notes").rglob("*.org"):
             rel = path.relative_to(source).as_posix()
             text = path.read_text("utf-8-sig")
-            if "museum_interactive:" in text.lower() or "museum_rule:" in text.lower():
+            if SQL_STAMP in text or "museum_interactive:" in text.lower() or "museum_rule:" in text.lower():
                 lines = text.splitlines(keepends=True)
                 meta = metadata(text)
+                # ox-org removes trailing blank lines with comments. Keep source view spacing.
+                for case in sql_cases(text, meta):
+                    if not case["pending"]:
+                        lines[case["line"]] = ""
                 for index, rule in meta.get("_rules", []):
                     lines[index] = f'MuseumRuleSlotV1{rule["key"]}\n'
                 for unit, index in meta.get("_tables", {}).items():

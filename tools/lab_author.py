@@ -5,7 +5,8 @@ import json
 import re
 import sys
 
-from museum_pipeline import (Invalid, LABS, MODEL_INDEX, check_model_reviews, model_reviews, compact_decision, general_result,
+from pathlib import Path
+from museum_pipeline import (changed_sql, sql_cases, check_sql_reviews, format_sql_batch, Invalid, LABS, MODEL_INDEX, check_model_reviews, model_reviews, compact_decision, general_result,
                              lab_anchor, lab_expected, metadata, parse_lab)
 
 # Editable rows. Uppercase fields are singletons, lowercase are repeatable.
@@ -144,13 +145,16 @@ def changed_issue(item):
             text = item["review"]
             try:
                 meta = metadata(text)
+                if item.get("sql"):
+                    return [dict(line=c["line"], message=c["key"] + " SQL 待复核", sql=True)
+                            for c in sql_cases(text, meta) if c["pending"]]
                 if meta.get("WIKI_ID") != MODEL_INDEX:
                     raise Invalid("模型库 WIKI_ID 不匹配")
                 return [dict(line=r["line"], message=r["model"] + " 待复核")
                         for r in model_reviews(text, meta)]
             except Invalid as error:
                 match = re.search(r"第\s*(\d+)\s*行", str(error))
-                return [dict(line=int(match[1]) if match else 1, message=str(error))]
+                return [dict(line=int(match[1]) if match else 1, message=str(error), sql=bool(item.get("sql")))]
         if "table" in item:
             if not metadata(item["table"]).get("_tables"):
                 return "请检查表格声明"
@@ -169,13 +173,51 @@ def changed_issue(item):
     return None
 
 
+def review_sql(req):
+    text = req["source"]
+    case = next((c for c in sql_cases(text, metadata(text))
+                 if c["line"] <= req["line"] <= c["end"]), None)
+    if not case:
+        raise Invalid("请在 DuckDB 实战专题的编号案例内复核")
+    header = text.splitlines()[case["source"]-1]
+    if re.search(r"(?i)\s:(?!exports\b|run\b|dataset\b|expect-error\b)\S+", header):
+        raise Invalid("此案例含网页复核不支持的参数，请核对源块")
+    engine = Path(__file__).resolve().parents[1]
+    try:
+        from audit_sql import execute_samples
+        blocks = changed_sql([(case["key"], "", text)], req["emacs"])
+        block = next((b for b in blocks if b["sourceLine"] == case["source"]), None)
+        if not block:
+            raise Invalid("该块未启用网页运行或未导出，未执行")
+        block["sql"] = format_sql_batch({block["sql"]: None}, engine)[block["sql"]]
+        row, = execute_samples([block], engine / "resources/labs", isolated=True, capture=True)
+    except Invalid:
+        raise
+    except Exception as exc:
+        raise Invalid("未完成本地复核，请检查 Emacs、Playwright 和 DuckDB-Wasm 环境") from exc
+    if "error" in row:
+        raise Invalid("DuckDB-Wasm 执行失败：" + row["error"][:300])
+    report = [case["key"] + "  ·  DuckDB-Wasm 本地实跑", "原文预期", case["expected"]]
+    if row.get("expectedError"):
+        report.append("已触发预期错误 " + str(row["expectedError"]))
+    for n, table in enumerate(row.get("tables", []), 1):
+        report.append(f"结果 {n}  ·  {table['count']} 行（最多显示 50 行）")
+        report.append("\n".join("  |  ".join(json.dumps(v, ensure_ascii=False) for v in values)
+                                for values in [table["columns"], *table["rows"]]))
+    report.extend(["实际执行 SQL", block["sql"]])
+    return dict(case=case, report="\n\n".join(report))
+
+
 def run(req):
+    if req.get("reviewSql"):
+        return review_sql(req)
     if "changes" in req:
         return dict(issues=[changed_issue(item) for item in req["changes"]])
     if "source" in req:
         meta = metadata(req["source"])
         if not req.get("value"):
             check_model_reviews(req["source"], meta)
+            check_sql_reviews(req["source"], meta)
         labs = meta.get("_labs", [])
         if req.get("value") and parse_lab(req["value"]) not in labs:
             raise Invalid("发布器未识别新实验，请在标题下的普通空行创建，避开块和抽屉")

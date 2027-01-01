@@ -60,7 +60,7 @@ def audit(site, assets):
     return execute_samples(samples, assets)
 
 
-def execute_samples(samples, assets, *, isolated=False):
+def execute_samples(samples, assets, *, isolated=False, capture=False):
     with local_wasm(assets) as origin, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv('MUSEUM_TEST_CHROMIUM') or None)
         page = browser.new_page()
@@ -81,7 +81,7 @@ def execute_samples(samples, assets, *, isolated=False):
                 route.abort()
         page.route('**/*', intercept)
         page.goto(origin)
-        results = page.evaluate("""async ([queries,isolated]) => {
+        results = page.evaluate("""async ([queries,isolated,capture]) => {
           const {preparation} = await import('/sql.js');
           let worker;
           function ask(payload, ms) {
@@ -114,6 +114,11 @@ def execute_samples(samples, assets, *, isolated=False):
                 rows[index] = {steps:r.results.map(s=>({label:s.label,count:s.rows?.length,columns:s.columns?.length}))};
               } else rows[index] = (r.error ? {error:r.error.split('\\n')[0],line:r.line} :
                         {count:r.rows.length,columns:r.columns.length});
+              if (capture && !r.error && !r.expectedError) {
+                rows[index].tables = (r.results || [r]).map(t=>({
+                  columns:t.columns || [], rows:(t.rows || []).slice(0,50), count:t.rows?.length || 0
+                }));
+              }
               if (fresh || r.results || /\\b(?:create|read_csv|read_parquet|read_xlsx|copy)\\b/i.test(sql)) {worker.terminate();worker=null;}
             } catch(e) {
               if(e.message!=='timeout') throw e;
@@ -122,7 +127,7 @@ def execute_samples(samples, assets, *, isolated=False):
           }
           worker?.terminate();
           return rows;
-        }""", [[dict(index=i, **item) for i,item in enumerate(samples)], isolated])
+        }""", [[dict(index=i, **item) for i,item in enumerate(samples)], isolated, capture])
         browser.close()
     return [dict(**s, **r) for s,r in zip(samples,results,strict=True)]
 
