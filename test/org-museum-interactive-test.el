@@ -683,3 +683,18 @@
                   ((symbol-function 'org-museum--check-labs) (lambda () (setq called 'check))))
           (org-museum--choose-insertion)
           (should (eq called (if target 'review 'check))))))))
+
+(ert-deftest museum-model-review-expands-repository-path ()
+  (with-temp-buffer
+    (org-mode)
+    (setq buffer-file-name (expand-file-name (concat org-museum--model-index-id ".org") "~/notes"))
+    (let (command)
+      (cl-letf (((symbol-function 'locate-dominating-file) (lambda (&rest _) "~/notes/"))
+                ((symbol-function 'yes-or-no-p) (lambda (&rest _) t))
+                ((symbol-function 'make-process)
+                 (lambda (&rest args)
+                   (setq command (plist-get args :command))
+                   (kill-buffer (plist-get args :buffer))
+                   (throw 'captured t))))
+        (catch 'captured (org-museum-model-review))
+        (should (equal (nth 5 command) (expand-file-name "~/notes")))))))

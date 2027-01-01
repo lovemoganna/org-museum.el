@@ -689,7 +689,7 @@
                  :name "museum-model-review" :buffer log :noquery t
                  :coding 'utf-8-unix :connection-type 'pipe
                  :command (list (or (bound-and-true-p org-museum-source-sync-python) "python")
-                                "-X" "utf8" "-u" script (directory-file-name root)
+                                "-X" "utf8" "-u" script (expand-file-name (directory-file-name root))
                                 (expand-file-name invocation-name invocation-directory))
                  :sentinel
                  (lambda (process _)
