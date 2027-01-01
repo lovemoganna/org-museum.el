@@ -1,5 +1,6 @@
 """Compare the published M09 shared-device exercise with a DuckDB self join."""
 import json
+import os
 import sys
 from itertools import product
 from pathlib import Path
@@ -35,7 +36,7 @@ def check(url, source):
     devices = sorted(set(initial))
     assert len(links) == 4 and len(devices) == 2
     with sync_playwright() as pw, duckdb.connect() as db:
-        browser = pw.chromium.launch()
+        browser = pw.chromium.launch(executable_path=os.getenv('MUSEUM_TEST_CHROMIUM') or None)
         page = browser.new_page(viewport={'width': 1600, 'height': 1100})
         page.goto(url, wait_until='domcontentloaded', timeout=90000)
         box = page.locator('#lab-m09')

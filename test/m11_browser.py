@@ -1,5 +1,6 @@
 """Compare the exported M11 UI with an independent DuckDB as-of query."""
 from itertools import product
+import os
 import sys
 
 import duckdb
@@ -27,7 +28,7 @@ ORDER BY threshold,policy,obs,id
 assert len(rows) == 744
 
 with sync_playwright() as pw:
-    browser = pw.chromium.launch()
+    browser = pw.chromium.launch(executable_path=os.getenv('MUSEUM_TEST_CHROMIUM') or None)
     page = browser.new_page(viewport={'width':1600, 'height':2100})
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))

@@ -729,6 +729,8 @@ def metadata(text: str):
         # attribute-free break snippet that ox-html already renders natively;
         # remove it for validation, never rewrite the stored note or code.
         if re.match(r"^\*+[ \t]", line):
+            if headers.get("WIKI_ID") == MODEL_INDEX:
+                headers.setdefault("_model_headings", []).append(index)
             section.clear()
             anchor, drawer = None, "heading"
         elif drawer == "heading":
@@ -808,6 +810,67 @@ def metadata(text: str):
 def prose(text):
     return re.sub(r"(?ims)^\s*#\+begin_(src|example)\b[^\n]*\n.*?^\s*#\+end_\1\s*$", "", text)
 
+# Fixed scope of test/ontology_audit.py. A stamp records inputs, not proof of a
+# successful run. The publication job independently runs the actual tests.
+MODEL_INDEX = "9c6e12b4-5a87-4d03-bf21-76a8e0c439d2"
+MODEL_IDS = tuple(f"M{i:02}" for i in range(1, 15))
+
+
+def model_reviews(text, meta):
+    """Bind each reviewed section to its own Org text and resolved rule inputs."""
+    if meta.get("WIKI_ID") != MODEL_INDEX:
+        return []
+    lines = text.splitlines()
+    rules = dict(meta.get("_rules", []))
+    boundaries = [i for i in meta.get("_model_headings", []) if lines[i].startswith("* ")]
+    reviews = {}
+    for start, stop in zip(boundaries, boundaries[1:] + [len(lines)]):
+        heading = re.match(r"^\* (M\d+)\s", lines[start])
+        if not heading or heading[1] not in MODEL_IDS:
+            continue
+        key = heading[1]
+        prefix = f"第 {start+1} 行：{key} "
+        if key in reviews:
+            raise Invalid(prefix + "重复")
+        if lines[start+1:start+3] != [":PROPERTIES:", ":CUSTOM_ID: " + key.lower()]:
+            raise Invalid(prefix + "请核对 CUSTOM_ID 和属性抽屉")
+        slot = start + 3
+        stamps = [i for i in range(start, stop) if lines[i].strip().upper().startswith(":MUSEUM_REVIEW:")]
+        if stamps and stamps != [slot]:
+            raise Invalid(prefix + "核验记录重复或位置错误")
+        end = slot + bool(stamps)
+        if end >= stop or lines[end] != ":END:":
+            raise Invalid(prefix + "请核对属性抽屉")
+        status = [i for i in range(end+1, stop) if lines[i].startswith("- 状态：")]
+        if len(status) != 1 or not lines[status[0]].startswith("- 状态：已验证"):
+            raise Invalid(prefix + "缺少唯一的已验证状态，请复核")
+        # Keep the model grammar flat. Examples in code blocks must not stand
+        # in for the actual sample, answer, or status.
+        body = [s.rstrip() for s in lines[end+1:stop] if s.strip()]
+        if any(re.match(r"\s*#\+begin_|^\*+\s", s, re.I) for s in body):
+            raise Invalid(prefix + "模型字段需使用普通正文")
+        for label in ("拿这组数据测试", "应得到", "按什么规则计算"):
+            if sum(s.startswith("- " + label + "：") for s in body) != 1:
+                raise Invalid(prefix + label + "缺失或重复")
+        deps = [rules[i] for i in range(end+1, stop) if i in rules]
+        payload = [MODEL_INDEX, key, lines[start].rstrip(), body, deps]
+        raw = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()
+        stamp = ":MUSEUM_REVIEW: v1-" + hashlib.sha256(raw).hexdigest()
+        reviews[key] = dict(model=key, line=status[0]+1, slot=slot,
+                            old=lines[slot] if stamps else None, stamp=stamp)
+    missing = [key for key in MODEL_IDS if key not in reviews]
+    if missing:
+        raise Invalid("模型库缺少 " + "、".join(missing))
+    return [item for item in reviews.values() if item["old"] != item["stamp"]]
+
+
+def check_model_reviews(text, meta):
+    pending = model_reviews(text, meta)
+    if pending:
+        names = "、".join(item["model"] for item in pending)
+        raise Invalid(f"第 {pending[0]['line']} 行：{names} 待复核，请运行 M-x org-museum-model-review")
+
+
 def validate(root: Path, *, local_files=None):
     root = root.resolve()
     records, seen = [], set()
@@ -834,6 +897,7 @@ def validate(root: Path, *, local_files=None):
         text = path.read_text(encoding="utf-8-sig")
         privacy(text, relative)
         meta = metadata(text)
+        check_model_reviews(text, meta)
         for key in ("TITLE", "WIKI_ID", "CATEGORY", "DATE", "FILETAGS", "SOURCE", "INGEST_ID"):
             if not meta.get(key):
                 raise Invalid(f"org: missing {key} in {relative}")

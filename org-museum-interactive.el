@@ -618,17 +618,119 @@
 
 (defvar-local org-museum--pending-lab-check nil)
 
+(defconst org-museum--model-index-id "9c6e12b4-5a87-4d03-bf21-76a8e0c439d2")
+
+(defun org-museum--model-buffer-p ()
+  (or (and buffer-file-name
+           (equal (file-name-base buffer-file-name) org-museum--model-index-id))
+      (save-excursion
+        (goto-char (point-min))
+        (let ((case-fold-search t))
+          (re-search-forward
+           (concat "^#\\+WIKI_ID:[ \t]*" org-museum--model-index-id "[ \t]*$")
+           (save-excursion (or (re-search-forward "^\\* " nil t) (point-max))) t)))))
+
+(defun org-museum--show-model-issues (issues)
+  (remove-overlays (point-min) (point-max) 'museum-model-warning t)
+  (dolist (issue (append issues nil))
+    (goto-char (point-min))
+    (forward-line (1- (alist-get 'line issue)))
+    (let ((o (org-museum--line-overlay 'museum-model-warning)))
+      (when (looking-at-p "- 状态：已验证")
+        (overlay-put o 'display (propertize "- 状态：" 'face 'warning)))
+      (overlay-put o 'after-string
+                   (propertize (concat "  ⚠ " (alist-get 'message issue)
+                                       " · M-x org-museum-model-review") 'face 'warning))
+      (overlay-put o 'help-echo "原文和核验记录不一致，保存不会修改原文。"))))
+
+(defun org-museum--apply-model-stamps (rows)
+  "Update only the reviewed drawer lines. Never save or publish."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (atomic-change-group
+        (dolist (row (sort (append rows nil)
+                           (lambda (a b) (> (alist-get 'slot a) (alist-get 'slot b)))))
+          (goto-char (point-min))
+          (forward-line (alist-get 'slot row))
+          (let ((old (alist-get 'old row)) (stamp (alist-get 'stamp row)))
+            (unless (and (string-match-p "\\`:MUSEUM_REVIEW: v1-[0-9a-f]\\{64\\}\\'" stamp)
+                         (equal (or old ":END:") (buffer-substring-no-properties
+                                                 (point) (line-end-position))))
+              (user-error "核验记录与当前正文不匹配"))
+            (when old (delete-region (point) (line-beginning-position 2)))
+            (insert stamp "\n"))))
+      (org-museum--show-model-issues []))))
+
+(defvar-local org-museum--model-review-process nil)
+
+;;;###autoload
+(defun org-museum-model-review ()
+  "核对当前模型库与已提交的其他笔记。通过后只更新缓冲区内的核验记录。"
+  (interactive)
+  (save-restriction
+    (widen)
+    (unless (and buffer-file-name (not (file-remote-p buffer-file-name))
+                 (org-museum--model-buffer-p))
+      (user-error "请在本地局部本体模型库中运行"))
+    (when (and org-museum--model-review-process (process-live-p org-museum--model-review-process))
+      (user-error "本篇正在复核"))
+    (let* ((root (or (locate-dominating-file buffer-file-name "museum.json")
+                     (user-error "未找到笔记仓库 museum.json")))
+           (script (expand-file-name "../test/model_review.py"
+                                     (file-name-directory org-museum--preview-script)))
+           (source (current-buffer))
+           (tick (buffer-chars-modified-tick))
+           (text (buffer-substring-no-properties (point-min) (point-max))))
+      (when (yes-or-no-p "已确认业务口径与预期？运行全套测试，通过后仅更新当前缓冲区的核验记录 ")
+        (let* ((log (generate-new-buffer "*Museum 模型复核*"))
+               (proc
+                (make-process
+                 :name "museum-model-review" :buffer log :noquery t
+                 :coding 'utf-8-unix :connection-type 'pipe
+                 :command (list (or (bound-and-true-p org-museum-source-sync-python) "python")
+                                "-X" "utf8" "-u" script (directory-file-name root)
+                                (expand-file-name invocation-name invocation-directory))
+                 :sentinel
+                 (lambda (process _)
+                   (when (and (memq (process-status process) '(exit signal))
+                              (buffer-live-p source))
+                     (with-current-buffer source
+                       (cond
+                        ((not (and (zerop (process-exit-status process)) (buffer-live-p log)))
+                         (message "复核未完成，原文未改。请查看 %s" (buffer-name log)))
+                        ((/= tick (buffer-chars-modified-tick))
+                         (message "复核期间正文有变化，已丢弃旧结果"))
+                        (t
+                         (let ((rows (with-current-buffer log
+                                       (goto-char (point-max))
+                                       (when (re-search-backward "^MUSEUM-REVIEW \\(.+\\)$" nil t)
+                                         (json-parse-string (match-string 1)
+                                                            :object-type 'alist :null-object nil)))))
+                           (unless (vectorp rows) (user-error "核验回执无效"))
+                           (org-museum--apply-model-stamps rows)
+                           (message "复核通过，更新 %d 条记录，未自动保存或发布" (length rows)))))))))))
+          (setq org-museum--model-review-process proc)
+          (process-send-string proc text)
+          (process-send-eof proc)
+          (message "后台复核中，可查看 %s" (buffer-name log)))))))
+
 (defun org-museum--show-lab-issues (changed issues)
   (let (first)
     (cl-mapc
      (lambda (item issue)
-       (goto-char (car item))
-       (when-let* ((o (org-museum--lab-overlay 'museum-warning))) (delete-overlay o))
-       (if issue
-           (let ((o (org-museum--line-overlay 'museum-warning)))
-             (overlay-put o 'after-string (propertize (concat "  ⚠ " issue) 'face 'warning))
-             (unless first (setq first (format "第 %d 行：%s" (line-number-at-pos) issue))))
-         (org-museum--fold-lab-line)))
+       (if (and (assq 'review (cdr item)) (vectorp issue))
+           (progn
+             (org-museum--show-model-issues issue)
+             (when (> (length issue) 0)
+               (setq first (alist-get 'message (aref issue 0)))))
+         (goto-char (car item))
+         (when-let* ((o (org-museum--lab-overlay 'museum-warning))) (delete-overlay o))
+         (if issue
+             (let ((o (org-museum--line-overlay 'museum-warning)))
+               (overlay-put o 'after-string (propertize (concat "  ⚠ " issue) 'face 'warning))
+               (unless first (setq first (format "第 %d 行：%s" (line-number-at-pos) issue))))
+           (org-museum--fold-lab-line))))
      changed (append issues nil))
     ;; Managed files already get a minibuffer warning from source sync.
     (when (and first
@@ -703,6 +805,11 @@
                   (if (> (gethash (cdr item) previous 0) 0)
                       (cl-decf (gethash (cdr item) previous))
                     (push item changed)))
+                ;; A referenced rule can change without a declaration edit.
+                (when (org-museum--model-buffer-p)
+                  (push (list (point-min)
+                              (cons 'review (buffer-substring-no-properties (point-min) (point-max))))
+                        changed))
                 (if changed (org-museum--start-lab-check (nreverse changed) snapshot)
                   (setq org-museum--saved-experiments snapshot)))
             (error (message "已保存，实验检查未完成：%s" (error-message-string err)))))))))
@@ -715,7 +822,11 @@
         (save-restriction
           (widen)
           (setq org-museum--saved-experiments (mapcar #'cdr (org-museum--experiments t)))))))
-  (add-hook 'after-save-hook #'org-museum--check-saved-experiments nil t))
+  (add-hook 'after-save-hook #'org-museum--check-saved-experiments nil t)
+  (when (and (not noninteractive) buffer-file-name
+             (not (file-remote-p buffer-file-name))
+             (equal (file-name-base buffer-file-name) org-museum--model-index-id))
+    (org-museum--check-saved-experiments)))
 
 (add-hook 'org-mode-hook #'org-museum--enable-labs 91)
 
@@ -873,9 +984,13 @@
 (defun org-museum--choose-insertion ()
   (let* ((tables (mapcar (lambda (item) (cons (concat "表格 · " (car item)) (cdr item)))
                          org-museum--table-choices))
-         (choice (completing-read "插入实验：" (append tables org-museum--lab-choices '(("检查整篇")))
+         (choice (completing-read "插入实验：" (append tables org-museum--lab-choices
+                                             (when (org-museum--model-buffer-p)
+                                               '(("复核模型库")))
+                                             '(("检查整篇")))
                                   nil t)))
     (cond ((equal choice "检查整篇") (org-museum--check-labs))
+          ((equal choice "复核模型库") (org-museum-model-review))
           ((assoc choice tables) (org-museum--insert-or-remove-table (cdr (assoc choice tables))))
           ((assoc choice org-museum--lab-choices)
            (org-museum--open-lab (cdr (assoc choice org-museum--lab-choices))))

@@ -1,4 +1,5 @@
 """Run against the M10 article URL served over localhost."""
+import os
 import sys
 from itertools import product
 from pathlib import Path
@@ -9,7 +10,7 @@ from playwright.sync_api import sync_playwright, expect
 url = sys.argv[1]
 db = duckdb.connect()
 with sync_playwright() as pw:
-    browser = pw.chromium.launch()
+    browser = pw.chromium.launch(executable_path=os.getenv('MUSEUM_TEST_CHROMIUM') or None)
     context = browser.new_context(viewport={"width": 1600, "height": 2040},
                                   permissions=["clipboard-read", "clipboard-write"])
     page = context.new_page()

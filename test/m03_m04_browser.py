@@ -1,5 +1,6 @@
 """Check M03 and M04 against the Org source, Chromium and standalone DuckDB."""
 import json
+import os
 import sys
 from itertools import product
 from pathlib import Path
@@ -106,7 +107,7 @@ if __name__ == '__main__':
     url, source = sys.argv[1:]
     text = Path(source).read_text(encoding='utf8')
     with sync_playwright() as pw, duckdb.connect() as db:
-        browser = pw.chromium.launch()
+        browser = pw.chromium.launch(executable_path=os.getenv('MUSEUM_TEST_CHROMIUM') or None)
         page = browser.new_page(viewport={'width': 1600, 'height': 1100})
         page.goto(url, wait_until='domcontentloaded', timeout=90000)
         relation(db, *article(page, text, 'M04'))

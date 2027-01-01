@@ -1,4 +1,5 @@
 """Check rendered M08 matches against an independent DuckDB ranking query."""
+import os
 import sys
 import duckdb
 from playwright.sync_api import sync_playwright
@@ -25,7 +26,7 @@ GROUP BY scenario,extra,w,lim ORDER BY scenario,extra,w,lim
 assert len(rows) == 1176
 url = sys.argv[1]
 with sync_playwright() as pw:
-    browser = pw.chromium.launch()
+    browser = pw.chromium.launch(executable_path=os.getenv('MUSEUM_TEST_CHROMIUM') or None)
     page = browser.new_page(viewport={'width':1600,'height':2200})
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))

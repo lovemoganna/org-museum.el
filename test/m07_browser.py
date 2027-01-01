@@ -1,4 +1,5 @@
 """Compare the exported M07 article with independent DuckDB interval aggregation."""
+import os
 import sys
 import duckdb
 from playwright.sync_api import sync_playwright
@@ -17,7 +18,7 @@ GROUP BY s,w,a,n ORDER BY s,w,a,n
 """).fetchall()
 assert len(cases) == 288
 with sync_playwright() as pw:
-    browser = pw.chromium.launch()
+    browser = pw.chromium.launch(executable_path=os.getenv('MUSEUM_TEST_CHROMIUM') or None)
     page = browser.new_page(viewport={'width':1600, 'height':2200})
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))

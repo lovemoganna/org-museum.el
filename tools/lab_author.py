@@ -5,7 +5,7 @@ import json
 import re
 import sys
 
-from museum_pipeline import (Invalid, LABS, compact_decision, general_result,
+from museum_pipeline import (Invalid, LABS, MODEL_INDEX, check_model_reviews, model_reviews, compact_decision, general_result,
                              lab_anchor, lab_expected, metadata, parse_lab)
 
 # Editable rows. Uppercase fields are singletons, lowercase are repeatable.
@@ -140,6 +140,17 @@ def build(kind, anchor, text):
 def changed_issue(item):
     """Validate one local edit in isolation. Full publication checks still apply."""
     try:
+        if "review" in item:
+            text = item["review"]
+            try:
+                meta = metadata(text)
+                if meta.get("WIKI_ID") != MODEL_INDEX:
+                    raise Invalid("模型库 WIKI_ID 不匹配")
+                return [dict(line=r["line"], message=r["model"] + " 待复核")
+                        for r in model_reviews(text, meta)]
+            except Invalid as error:
+                match = re.search(r"第\s*(\d+)\s*行", str(error))
+                return [dict(line=int(match[1]) if match else 1, message=str(error))]
         if "table" in item:
             if not metadata(item["table"]).get("_tables"):
                 return "请检查表格声明"
@@ -162,10 +173,13 @@ def run(req):
     if "changes" in req:
         return dict(issues=[changed_issue(item) for item in req["changes"]])
     if "source" in req:
-        labs = metadata(req["source"]).get("_labs", [])
+        meta = metadata(req["source"])
+        if not req.get("value"):
+            check_model_reviews(req["source"], meta)
+        labs = meta.get("_labs", [])
         if req.get("value") and parse_lab(req["value"]) not in labs:
             raise Invalid("发布器未识别新实验，请在标题下的普通空行创建，避开块和抽屉")
-        return dict(count=len(labs))
+        return dict(count=len(labs) + len(meta.get("_rules", [])))
     if "form" in req:
         return dict(value=build(req["kind"], req["anchor"], req["form"]))
     lab = parse_lab(req["value"]) if req.get("value") else None

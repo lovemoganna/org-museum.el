@@ -1,5 +1,6 @@
 """Check the M12 balance experiment and the separate M14 F3 teaching decision."""
 import json
+import os
 import sys
 from itertools import product
 from pathlib import Path
@@ -77,7 +78,7 @@ if __name__ == '__main__':
     url, source = sys.argv[1:]
     org = Path(source).read_text(encoding='utf8')
     with sync_playwright() as pw:
-        browser = pw.chromium.launch()
+        browser = pw.chromium.launch(executable_path=os.getenv('MUSEUM_TEST_CHROMIUM') or None)
         page = browser.new_page()
         page.goto(url, wait_until='domcontentloaded', timeout=90000)
         balance(*exercise(page, org, '12'))

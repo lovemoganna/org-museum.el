@@ -208,7 +208,10 @@ class StaticModels(unittest.TestCase):
 
         baseline = changes()
         for delta, total, share in baseline.values():
-            self.assertAlmostEqual(share, delta / total)
+            if total:
+                self.assertAlmostEqual(share, delta / total)
+            else:
+                self.assertIsNone(share)
         signed = ','.join(f'{baseline[c][0]:+d}' for c in categories)
         self.assertEqual(f'贡献{signed};总变化{baseline[categories[0]][1]:+d}', answer)
         self.db.execute("UPDATE metric SET category='renamed' WHERE period=2 AND category=?", [categories[0]])
@@ -218,8 +221,10 @@ class StaticModels(unittest.TestCase):
         self.assertTrue(all(total is None and share is None for _, total, share in incomplete.values()))
         self.db.execute("INSERT INTO aliases VALUES ('renamed', ?)", [categories[0]])
         self.assertEqual(changes(), baseline)
-        self.db.execute("INSERT INTO metric VALUES (1,'extra',3),(2,'extra',0)")
-        self.assertEqual(changes()['extra'], (-3, 0, None))
+        total = baseline[categories[0]][1]
+        self.db.execute("INSERT INTO metric VALUES (1,'extra',?),(2,'extra',?)",
+                        [max(total, 0), max(-total, 0)])
+        self.assertEqual(changes()['extra'], (-total, 0, None))
         self.assertTrue(all(share is None for _, _, share in changes().values()))
 
     def test_m14_distinct_evidence_and_provenance(self):

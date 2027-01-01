@@ -14,7 +14,7 @@ def audit(url, source):
     subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', str(here),
                     '-p', 'test_ontology_static.py', '-v'], check=True)
     with sync_playwright() as pw:
-        browser = pw.chromium.launch()
+        browser = pw.chromium.launch(executable_path=os.getenv('MUSEUM_TEST_CHROMIUM') or None)
         plain = browser.new_page(java_script_enabled=False)
         plain.goto(url, wait_until='domcontentloaded')
         org = source.read_text(encoding='utf8')
