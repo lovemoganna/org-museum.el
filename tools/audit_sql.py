@@ -55,6 +55,13 @@ def audit(site, assets):
             group = binding[1] if binding else None
             samples.append(dict(dataset=group, page=page.relative_to(site).as_posix(), block=index,
                                 sql=html.unescape(block[3])))
+            params = re.search(r'data-museum-vars="([^"]+)"', block[1])
+            if params:
+                values = dict(pair.split("=") for pair in params[1].split(","))
+                if not all(re.fullmatch(r"-?[0-9]{1,9}(?:\.[0-9]{1,6})?", v) for v in values.values()):
+                    raise ValueError("Invalid SQL parameter")
+                samples[-1]["sql"] = re.sub(r"\$([A-Za-z_][A-Za-z_0-9]*)",
+                                            lambda m: "(" + values[m[1]] + ")", samples[-1]["sql"])
             if 'data-museum-expect-error="duplicate-key"' in block[1]:
                 samples[-1]['expectError'] = 'duplicate-key'
     return execute_samples(samples, assets)

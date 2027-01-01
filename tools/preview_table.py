@@ -1,6 +1,7 @@
 """Serve one SQL block, table or declared lesson on a temporary loopback URL."""
 import html
 import json
+import re
 import secrets
 import sys
 import time
@@ -92,6 +93,13 @@ def render_sql(text, nonce, route):
         reason = sql_context(sql, False) or "仅展示"
         attrs = f' data-museum-run="no" data-museum-context="{html.escape(reason)}"'
     else:
+        if data.get("vars"):
+            spec = data["vars"]
+            if not isinstance(spec, str) or len(spec.split(",")) > 8 or not all(
+                    re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,31}=-?[0-9]{1,9}(?:\.[0-9]{1,6})?", v)
+                    for v in spec.split(",")):
+                raise Invalid("无效的 SQL 数值参数")
+            attrs += f' data-museum-vars="{spec}"'
         if group:
             attrs += f' data-museum-dataset="{group}"'
         if data.get("expected"):

@@ -171,3 +171,32 @@
         (should (equal (buffer-string) "* C01 · test\n# new\nSQL\n"))
         (should-error (org-museum--confirm-sql-review (current-buffer) tick item)
                       :type 'user-error)))))
+
+(ert-deftest museum-sql-number-vars ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "#+begin_src sql :var amount=500 :var rate=-0.25\nSELECT $amount, $amount*$rate;\n#+end_src\n")
+    (goto-char (point-min))
+    (let ((html (org-museum-pipeline--sql-controls
+                 (lambda (&rest _) "<pre></pre>") (org-element-at-point) nil nil))
+          query)
+      (should (string-search "data-museum-vars=\"amount=500,rate=-0.25\"" html))
+      (org-museum-sql--scan (lambda (_line sql _opts) (setq query sql)))
+      (should (equal query "SELECT (500), (500)*(-0.25);\n"))))
+  (dolist (args '(":var amount=(error)" ":var amount=1 :var amount=2" ":var other=3"
+                  ":var amount=1.1234567" ":var amount=1234567890" ":var amount=3;select"))
+    (with-temp-buffer
+      (org-mode)
+      (insert "#+begin_src sql " args "\nSELECT $amount;\n#+end_src\n")
+      (should (equal 'error (cadr (car (nth 2 (org-museum-sql--scan)))))))))
+
+(ert-deftest museum-sql-proposed-value-never-stamps ()
+  (with-temp-buffer
+    (insert "SQL\n- 应得到：42。\n")
+    (let ((tick (buffer-chars-modified-tick))
+          (patch '((line . 2) (before . "- 应得到：42。") (after . "- 应得到：43。"))))
+      (cl-letf (((symbol-function 'quit-window) #'ignore))
+        (org-museum--sql-apply-expectation (current-buffer) tick patch)
+        (should (equal (buffer-string) "SQL\n- 应得到：43。\n"))
+        (should-error (org-museum--sql-apply-expectation (current-buffer) tick patch)
+                      :type 'user-error)))))

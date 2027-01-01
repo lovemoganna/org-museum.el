@@ -880,6 +880,16 @@ SQL_SERIES = {
 SQL_STAMP = "# MUSEUM_SQL_REVIEW: "
 
 
+def sql_dependencies(sql, group):
+    """Mirror worker.js file inputs, which bypass normal dataset inference."""
+    groups = {group} if group else set()
+    for path in re.findall(r"(?i)'fixtures/([^']+)'", sql):
+        groups.add("fiat" if path.startswith("users.") else "employees")
+    if re.search(r"(?i)\bcopy\s*\(\s*select\b[^;]*\bfrom\s+demo_", sql):
+        groups.add("employees")
+    return sorted(groups)
+
+
 def sql_cases(text, meta):
     """Parse the flat, numbered practical chapters only. No Babel evaluation."""
     wiki = meta.get("WIKI_ID")
@@ -919,8 +929,10 @@ def sql_cases(text, meta):
         dataset = re.search(r"(?i)\s:dataset\s+(\S+)", body[a])
         group = dataset[1] if dataset else sql_dataset(sql)
         payload = [wiki, key, body[a:b+1], expected, group, fixtures.get(group)]
+        dependencies = sql_dependencies(sql, group)
+        payload.extend([name, fixtures.get(name)] for name in dependencies if name != group)
         stamp = SQL_STAMP + "v1-" + hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
-        out.append(dict(key=key, line=start+1, source=start+a+2, end=end, expected=expected,
+        out.append(dict(key=key, sql=sql, groups=dependencies, line=start+1, source=start+a+2, end=end, expected=expected,
                         stamp=stamp, replace=bool(stamps), pending=not stamps or body[0] != stamp))
     if required:
         raise Invalid("缺少 SQL 案例 " + "、".join(sorted(required)))

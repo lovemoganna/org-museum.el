@@ -37,6 +37,8 @@
       (let* ((tokens (split-string part))
              (key (concat ":" (car tokens)))
              (allowed (cdr (assoc key org-museum-sql--options))))
+        (when (equal key ":var")
+          (push (list key (string-trim (substring part 3))) fields))
         (when allowed
           (when (assoc key fields) (user-error "SQL 参数 %s 重复" key))
           (unless (and (= (length tokens) 2) (member (cadr tokens) allowed))
@@ -45,8 +47,54 @@
       (cl-incf offset (+ 2 (length part))))
     fields))
 
+(defun org-museum-sql--bind (sql vars)
+  "Expand exact numeric placeholders only.  Never ask Babel to resolve a value."
+  (if (not vars) sql
+    (let ((case-fold-search nil) used)
+      (when (string-match-p "\\$[a-zA-Z0-9_]*\\$\\|[a-zA-Z0-9_]\\$" sql)
+        (user-error "参数请使用独立的 $name，暂不支持美元引号"))
+      (prog1
+          (replace-regexp-in-string
+           "--[^\n]*\\|/\\*\\(?:.\\|\n\\)*?\\*/\\|'\\(?:''\\|[^']\\)*'\\|\"\\(?:\"\"\\|[^\"]\\)*\"\\|\\$[a-zA-Z_][a-zA-Z_0-9]*"
+           (lambda (token)
+             (if (not (string-prefix-p "$" token))
+                 (progn
+                   (when (string-match-p "\\$[a-zA-Z_]" token)
+                     (user-error "参数不能位于引号或注释内"))
+                   token)
+               (let* ((key (substring token 1)) (val (cdr (assoc key vars))))
+                 (unless val (user-error "未声明 SQL 参数 %s" token))
+                 (cl-pushnew key used :test #'equal)
+                 (concat "(" val ")"))))
+           sql t t)
+        (unless (= (length vars) (length used))
+          (user-error "请在 SQL 中使用每个 :var 对应的 $name"))))))
+
 (defun org-museum-sql--read (block)
-  (mapcar (lambda (field) (cons (car field) (cadr field))) (org-museum-sql--fields block)))
+  (let* ((case-fold-search nil)
+         (sql (org-element-property :value block))
+         (fields (org-museum-sql--fields block))
+         (options (mapcar (lambda (field) (cons (car field) (cadr field)))
+                          (cl-remove ":var" fields :key #'car :test #'equal)))
+         vars)
+    ;; Leave unrelated Babel options opaque on display-only or non-parameterized blocks.
+    (when (and (assoc ":var" fields) (string-match-p "\\$[a-zA-Z_]" sql)
+               (not (equal "no" (cdr (assoc ":run" options)))))
+      (when (assoc ":window" options) (user-error "窗口对照暂不支持 :var"))
+      (dolist (field fields)
+        (when (equal ":var" (car field))
+          (let ((spec (cadr field)))
+            (unless (string-match
+                     "\\`\\([a-zA-Z_][a-zA-Z0-9_]\\{0,31\\}\\)=\\(-?[0-9]\\{1,9\\}\\(?:\\.[0-9]\\{1,6\\}\\)?\\)\\'" spec)
+              (user-error "网页参数只支持 :var name=数字（整数最多 9 位，小数最多 6 位）"))
+            (let ((name (match-string 1 spec)) (value (match-string 2 spec)))
+              (when (assoc name vars) (user-error "变量 %s 重复" name))
+              (push (cons name value) vars)))))
+      (when (> (length vars) 8) (user-error "每块最多 8 个变量"))
+      (org-museum-sql--bind sql vars)
+      (push (cons ":vars" (mapconcat (lambda (v) (concat (car v) "=" (cdr v))) vars ",")) options)
+      (push (cons ":bindings" vars) options))
+    options))
 
 (defun org-museum-sql--set (block key value)
   "Change one literal option on the begin line, keeping other headers and SQL intact."
@@ -91,13 +139,11 @@
            (choice (completing-read
                     (format "SQL · %s · 数据 %s：" (if off "仅展示" "可运行") (or data "自动"))
                     (append (list toggle "预览当前 SQL" "选择样例数据" expect "检查全文")
-                            (when (save-excursion
-                                    (org-back-to-heading-or-point-min t)
-                                    (looking-at-p "^\\* [A-I][0-9][0-9] · "))
-                              (list "复核当前案例"))
+                            (list "复核当前案例" "批量复核变化")
                             (when (or window (and (not off) (string-match-p "range[ \t\n]+between" (downcase (org-element-property :value block)))))
                               (list frames))) nil t nil nil toggle)))
       (cond
+       ((equal choice "批量复核变化") (org-museum-sql-review-changes))
        ((equal choice "复核当前案例") (org-museum-sql-review))
        ((equal choice "预览当前 SQL") (org-museum-interactive-preview))
        ((equal choice "检查全文") (org-museum-sql-check))
@@ -139,7 +185,8 @@
                       (let ((options (org-museum-sql--read block))
                             (sql (org-element-property :value block)))
                         (when (and collect (not (equal (cdr (assoc ":run" options)) "no")))
-                          (funcall collect line (org-remove-indentation sql) options))
+                          (funcall collect line (org-museum-sql--bind (org-remove-indentation sql)
+                                                                      (cdr (assoc ":bindings" options))) options))
                         (cond
                          ((equal (cdr (assoc ":run" options)) "no") (cl-incf disabled))
                          ((string-match-p "\\`[ \t\r\n]*\\(?:--[^\n]*\n[ \t\r\n]*\\)*\\(?:attach\\|install\\|set\\)[ \t\r\n]+" sql)

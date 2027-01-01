@@ -416,6 +416,7 @@
                          (cons 'previous (when (and (assoc ":window" options)
                                                     (not (equal (cdr (assoc ":run" options)) "no")))
                                            (org-museum--previous-window-query block)))
+                         (cons 'vars (cdr (assoc ":vars" options)))
                          (cons 'language (downcase (org-element-property :language block)))
                          (cons 'run (cdr (assoc ":run" options)))
                          (cons 'dataset (cdr (assoc ":dataset" options)))
@@ -808,10 +809,11 @@
                       (cl-decf (gethash (cdr item) previous))
                     (push item changed)))
                 ;; A referenced rule can change without a declaration edit.
-                (when (save-excursion
-                        (goto-char (point-min))
-                        (re-search-forward "^# MUSEUM_SQL_REVIEW:\\|^\\* [A-I][0-9][0-9] · " nil t))
-                  (push (list (point-min) (cons 'sql t)
+                (when (or (file-readable-p (org-museum--sql-cache))
+                          (save-excursion
+                            (goto-char (point-min))
+                            (re-search-forward "^# MUSEUM_SQL_REVIEW:\\|^\\* [A-I][0-9][0-9] · " nil t)))
+                  (push (list (point-min) (cons 'sql t) (cons 'seen (vconcat (org-museum--sql-seen)))
                               (cons 'review (buffer-substring-no-properties (point-min) (point-max))))
                         changed))
                 (when (org-museum--model-buffer-p)
@@ -838,40 +840,130 @@
 
 (add-hook 'org-mode-hook #'org-museum--enable-labs 91)
 
+(defun org-museum--sql-cache ()
+  ;; Never store SQL, data or results. No cache for unsaved scratch buffers.
+  (when (and buffer-file-name (not (file-remote-p buffer-file-name)))
+    (expand-file-name (concat "museum-sql/" (secure-hash 'sha256 (expand-file-name buffer-file-name)))
+                      user-emacs-directory)))
+
+(defun org-museum--sql-seen ()
+  (let ((path (org-museum--sql-cache)))
+    (when (and path (file-readable-p path))
+      (with-temp-buffer
+        (insert-file-contents path)
+        (split-string (buffer-string) "\n" t)))))
+
 (defun org-museum--confirm-sql-review (source tick item)
   (unless (buffer-live-p source) (user-error "原笔记已关闭"))
+  (let ((items (if (vectorp item) (append item nil) (list item))))
+    (with-current-buffer source
+      (unless (= tick (buffer-chars-modified-tick))
+        (user-error "笔记已修改，请重新复核"))
+      (let ((path (org-museum--sql-cache)) digests)
+        (save-restriction
+          (widen)
+          (save-excursion
+            (atomic-change-group
+              (dolist (entry (reverse items))
+                (if-let* ((digest (alist-get 'digest entry)))
+                    (push digest digests)
+                  (goto-char (point-min))
+                  (forward-line (alist-get 'line entry))
+                  (when (eq t (alist-get 'replace entry))
+                    (delete-region (point) (line-beginning-position 2)))
+                  (insert (alist-get 'stamp entry) "\n")))
+              (when (and digests path)
+                (let* ((ids (mapcar (lambda (v) (car (split-string v ":"))) digests))
+                       (seen (append digests
+                                     (cl-remove-if (lambda (v) (member (car (split-string v ":")) ids))
+                                                   (org-museum--sql-seen)))))
+                  (make-directory (file-name-directory path) t)
+                  (with-temp-file path (insert (mapconcat #'identity seen "\n"))))))))))
+    (quit-window t)
+    (message "已确认 %d 块，未自动保存笔记" (length items))))
+
+(defun org-museum--sql-apply-expectation (source tick update)
+  (unless (buffer-live-p source) (user-error "原笔记已关闭"))
   (with-current-buffer source
-    (unless (= tick (buffer-chars-modified-tick))
-      (user-error "笔记已修改，请重新复核"))
+    (unless (= tick (buffer-chars-modified-tick)) (user-error "原文已变更，请重新复核"))
     (save-restriction
       (widen)
       (save-excursion
         (goto-char (point-min))
-        (forward-line (alist-get 'line item))
+        (forward-line (1- (alist-get 'line update)))
+        (unless (equal (buffer-substring-no-properties (point) (line-end-position))
+                       (alist-get 'before update))
+          (user-error "原预期不匹配"))
         (atomic-change-group
-          (when (eq t (alist-get 'replace item))
-            (delete-region (point) (line-beginning-position 2)))
-          (insert (alist-get 'stamp item) "\n")))))
+          (delete-region (point) (line-end-position))
+          (insert (alist-get 'after update))))))
   (quit-window t)
-  (message "已更新 %s 复核记录，笔记尚未保存" (alist-get 'key item)))
+  (message "预期已修改，尚未保存。请重新复核后确认记录"))
 
 (defun org-museum--present-sql-review (source tick reply)
   (if-let* ((error-text (alist-get 'error reply)))
       (message "未更新记录：%s" error-text)
-    (let ((item (alist-get 'case reply)))
-      (pop-to-buffer (generate-new-buffer (format "*SQL 复核 %s*" (alist-get 'key item))))
+    (let* ((item (alist-get 'case reply)) (items (alist-get 'items reply))
+           (name (if (listp item) (alist-get 'key item) "批量")))
+      (pop-to-buffer (generate-new-buffer (format "*SQL 复核 %s*" (or name "批量"))))
       (insert (alist-get 'report reply))
       (goto-char (point-min))
       (special-mode)
-      (setq-local header-line-format " 对照原文与实跑结果，确认符合预期后按 C-c C-c 写回记录    q 退出    不自动判定")
+      (setq-local header-line-format
+                  (if (> (length items) 0)
+                      (format " C-c C-c 确认 %d 块    q 退出    不修改预期" (length items))
+                    " 无可写回记录    q 返回笔记"))
       (use-local-map (copy-keymap special-mode-map))
-      (local-set-key (kbd "C-c C-c")
-                     (lambda () (interactive)
-                       (org-museum--confirm-sql-review source tick item))))))
+      (let ((update (alist-get 'update reply)))
+        (when (consp update)
+          (setq-local header-line-format " C-c C-u 采用建议预期，不标记通过    q 返回笔记")
+          (local-set-key (kbd "C-c C-u")
+                         (lambda () (interactive)
+                           (org-museum--sql-apply-expectation source tick update)))))
+      (when (> (length items) 0)
+        (local-set-key (kbd "C-c C-c")
+                       (lambda () (interactive)
+                         (org-museum--confirm-sql-review source tick items)))))))
 
 ;;;###autoload
-(defun org-museum-sql-review ()
-  "Run only this numbered case in the local browser. Never save the note."
+(defun org-museum-sql-impact ()
+  "List saved SQL blocks using the selected shared fixture group."
+  (interactive)
+  (let* ((root (or (bound-and-true-p org-museum-source-sync-root)
+                   (locate-dominating-file default-directory "museum.json")
+                   (user-error "请在知识库中运行")))
+         (reply (org-museum--author (list (cons 'impact (expand-file-name root)))))
+         (choices (mapcar (lambda (g)
+                            (cons (concat (symbol-name (car g)) " · "
+                                          (mapconcat #'identity (cdr g) ", ")) (symbol-name (car g))))
+                          (alist-get 'groups reply)))
+         (group (cdr (assoc (completing-read "共享数据组：" choices nil t) choices))))
+    (pop-to-buffer (get-buffer-create "*SQL 数据影响*"))
+    (let ((inhibit-read-only t))
+      (erase-buffer)
+      (insert (format "%s · 按共享组保守列出，已保存文件，未执行 SQL\n\n" group))
+      (dolist (row (append (alist-get 'items reply) nil))
+        (when (equal group (alist-get 'group row))
+          (let ((path (alist-get 'path row)) (line (alist-get 'line row)))
+            (insert-text-button
+             (format "%s  %s · 第 %d 行" (file-name-nondirectory (directory-file-name (file-name-directory path)))
+                     (alist-get 'key row) line)
+             'follow-link t 'action (lambda (_)
+                                      (find-file path) (widen) (goto-char (point-min))
+                                      (forward-line (1- line)) (org-show-context)))
+            (insert "\n"))))
+      (goto-char (point-min))
+      (special-mode))))
+
+;;;###autoload
+(defun org-museum-sql-review-changes (&optional all)
+  "Review pending blocks in this note. With prefix, rerun all."
+  (interactive "P")
+  (org-museum-sql-review t all))
+
+;;;###autoload
+(defun org-museum-sql-review (&optional batch all)
+  "Review SQL in the local browser. Never save the note."
   (interactive)
   (save-restriction
     (widen)
@@ -896,11 +988,13 @@
                         (kill-buffer log)))))))
       (process-send-string
        proc (json-encode
-             (list (cons 'reviewSql t) (cons 'line (line-number-at-pos))
+             (list (cons 'reviewSql t) (cons 'batch (and batch t)) (cons 'all (and all t))
+                   (cons 'seen (vconcat (org-museum--sql-seen)))
+                   (cons 'line (line-number-at-pos))
                    (cons 'emacs (expand-file-name invocation-name invocation-directory))
                    (cons 'source (buffer-substring-no-properties (point-min) (point-max))))))
       (process-send-eof proc)
-      (message "正在本地运行当前 SQL 案例…")
+      (message (if batch "正在逐块隔离复核 SQL…" "正在本地运行当前 SQL 案例…"))
       proc)))
 
 (defun org-museum--author (args &optional locate)

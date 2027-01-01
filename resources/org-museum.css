@@ -17480,6 +17480,37 @@ pre.org-museum-code-block.museum-runnable {
   grid-column: 6;
   color: var(--museum-accent);
 }
+.museum-sql-vars {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .65em 1.25em;
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--museum-code-border);
+  font: 400 14px/1.5 var(--font-ui);
+  color: var(--museum-text);
+  padding: .8em 1.25em;
+}
+.museum-sql-vars input {
+  border: 1px solid var(--museum-code-border);
+  border-radius: .3em;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  background: transparent;
+  color: inherit;
+  padding: .2em .6em;
+  width: 10em;
+  margin-left: .6em;
+}
+.museum-sql-vars button {
+  margin-left: auto;
+  color: var(--museum-accent);
+  cursor: pointer;
+  background: transparent;
+  font: inherit;
+  border: 0;
+}
+pre.org-museum-code-collapsed .museum-sql-vars { display: none; }
 .museum-query-output {
   margin: 0 0 1.4em;
   border-bottom: 1px solid var(--museum-border-soft);

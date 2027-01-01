@@ -146,8 +146,13 @@ def changed_issue(item):
             try:
                 meta = metadata(text)
                 if item.get("sql"):
+                    from sql_review import inventory
+                    seen = set(item.get("seen") or [])
+                    tracked = {v.partition(":")[0] for v in seen}
                     return [dict(line=c["line"], message=c["key"] + " SQL 待复核", sql=True)
-                            for c in sql_cases(text, meta) if c["pending"]]
+                            for c in inventory(text) if c["pending"] and
+                            ("digest" not in c or (c["digest"].partition(":")[0] in tracked
+                                                   and c["digest"] not in seen))]
                 if meta.get("WIKI_ID") != MODEL_INDEX:
                     raise Invalid("模型库 WIKI_ID 不匹配")
                 return [dict(line=r["line"], message=r["model"] + " 待复核")
@@ -174,41 +179,92 @@ def changed_issue(item):
 
 
 def review_sql(req):
+    from sql_review import ENGINE, selected
+    from sql_expect import compare, suggestion
     text = req["source"]
-    case = next((c for c in sql_cases(text, metadata(text))
-                 if c["line"] <= req["line"] <= c["end"]), None)
-    if not case:
-        raise Invalid("请在 DuckDB 实战专题的编号案例内复核")
-    header = text.splitlines()[case["source"]-1]
-    if re.search(r"(?i)\s:(?!exports\b|run\b|dataset\b|expect-error\b)\S+", header):
-        raise Invalid("此案例含网页复核不支持的参数，请核对源块")
-    engine = Path(__file__).resolve().parents[1]
+    cases = selected(text, req)
+    if not cases:
+        return dict(report="没有待复核的 SQL 块。", items=[])
+    lines = text.splitlines()
+    for c in cases:
+        header = lines[c["source"]-1]
+        if (re.search(r"(?i)\s:(?!exports\b|run\b|dataset\b|expect-error\b|window\b|var\b|eval\b)\S+", header)
+                or re.search(r"(?i)\s:var\s+\w+=\(", header)):
+            raise Invalid(f"第 {c['source']} 行含不支持的网页参数")
     try:
         from audit_sql import execute_samples
-        blocks = changed_sql([(case["key"], "", text)], req["emacs"])
-        block = next((b for b in blocks if b["sourceLine"] == case["source"]), None)
-        if not block:
+        blocks = {b["sourceLine"]: b for b in changed_sql([("SQL", "", text)], req["emacs"])}
+        runnable = [blocks[c["source"]] for c in cases if c["source"] in blocks]
+        if not runnable and not req.get("batch"):
             raise Invalid("该块未启用网页运行或未导出，未执行")
-        block["sql"] = format_sql_batch({block["sql"]: None}, engine)[block["sql"]]
-        row, = execute_samples([block], engine / "resources/labs", isolated=True, capture=True)
+        rows = {}
+        if runnable:
+            fmt = format_sql_batch(dict.fromkeys(b["sql"] for b in runnable), ENGINE)
+            for b in runnable:
+                b["sql"] = fmt[b["sql"]]
+            for start in range(0, len(runnable), 32):
+                for row in execute_samples(runnable[start:start+32], ENGINE / "resources/labs",
+                                           isolated=True, capture=True):
+                    rows[row["sourceLine"]] = row
     except Invalid:
         raise
     except Exception as exc:
         raise Invalid("未完成本地复核，请检查 Emacs、Playwright 和 DuckDB-Wasm 环境") from exc
-    if "error" in row:
-        raise Invalid("DuckDB-Wasm 执行失败：" + row["error"][:300])
-    report = [case["key"] + "  ·  DuckDB-Wasm 本地实跑", "原文预期", case["expected"]]
-    if row.get("expectedError"):
-        report.append("已触发预期错误 " + str(row["expectedError"]))
-    for n, table in enumerate(row.get("tables", []), 1):
-        report.append(f"结果 {n}  ·  {table['count']} 行（最多显示 50 行）")
-        report.append("\n".join("  |  ".join(json.dumps(v, ensure_ascii=False) for v in values)
-                                for values in [table["columns"], *table["rows"]]))
-    report.extend(["实际执行 SQL", block["sql"]])
-    return dict(case=case, report="\n\n".join(report))
+
+    labels = {"fail": "差异或错误", "manual": "人工核对", "pass": "声明值一致", "skip": "未执行"}
+    sections = {key: [] for key in labels}
+    items = []
+    update = None
+    for case in cases:
+        row = rows.get(case["source"])
+        if not row:
+            check = dict(status="skip", message="已停用运行或不在导出范围")
+        elif "error" in row:
+            check = dict(status="fail", message="DuckDB-Wasm 执行失败：" + row["error"][:300])
+        elif row.get("expectedError"):
+            check = dict(status="manual", message="已触发预期错误 " + str(row["expectedError"]))
+        else:
+            check = compare(case, row)
+        status = check["status"]
+        title = f"{case['key']} · 第 {case['source']} 行 · {labels[status]}"
+        details = [title, check["message"]]
+        if not req.get("batch") and status == "fail" and "error" not in row:
+            proposed = suggestion(case, row)
+            if proposed:
+                from sql_review import END
+                stop = next(i for i in range(case["source"], case["end"]) if END.match(lines[i]))
+                for index in range(stop + 1, case["end"]):
+                    old = lines[index]
+                    normalized = re.sub(r"^-\s*应得到[：:]\s*", "预期结果：", old)
+                    if normalized == case["expected"]:
+                        prefix = old.removesuffix(normalized.removeprefix("预期结果："))
+                        new = prefix + proposed.removeprefix("预期结果：")
+                        update = dict(line=index+1, before=old, after=new)
+                        details.extend(["建议修改（核对后按 C-c C-u，修改后仍须重新复核）", new])
+                        break
+        if status == "pass" or (status == "manual" and not req.get("batch")):
+            items.append(case)
+        if not req.get("batch") or status in ("manual", "fail"):
+            details.extend(["原文预期", case["expected"] or "没有明确预期"])
+            for n, table in enumerate((row or {}).get("tables", []), 1):
+                details.append(f"结果 {n} · {table['count']} 行（最多显示 50 行）")
+                details.append("\n".join("  |  ".join(json.dumps(v, ensure_ascii=False) for v in values)
+                                         for values in [table["columns"], *table["rows"]]))
+            if row:
+                details.extend(["实际执行 SQL", row["sql"]])
+        sections[status].append("\n".join(details))
+    counts = "   ".join(f"{labels[k]} {len(v)}" for k,v in sections.items())
+    report = [f"DuckDB-Wasm 本地复核 · 实跑 {len(rows)} 块", counts]
+    if req.get("batch"):
+        report.append("批量确认只记录声明值一致的块。人工项请在对应 SQL 内单独复核。")
+    return dict(case=cases[0] if not req.get("batch") else None, items=items, update=update,
+                report="\n\n".join(report + [part for parts in sections.values() for part in parts]))
 
 
 def run(req):
+    if req.get("impact"):
+        from sql_review import impact
+        return impact(req["impact"])
     if req.get("reviewSql"):
         return review_sql(req)
     if "changes" in req:

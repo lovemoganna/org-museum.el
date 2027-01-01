@@ -61,7 +61,62 @@
     format.title = '按 DuckDB 语法排版临时草稿';
     copy.before(edit, format);
     var draft, editor, mirror, hint;
-    function currentSql() { return draft ? draft.value : code.textContent; }
+    var variables = new Map();
+    if (pre.dataset.museumVars) {
+      var params = document.createElement('div');
+      params.className = 'museum-sql-vars';
+      var reset = document.createElement('button');
+      reset.type = 'button';
+      reset.textContent = '重置参数';
+      reset.onclick = function () {
+        variables.forEach(function (field) { field.value = field.defaultValue; });
+        invalidate();
+      };
+      pre.dataset.museumVars.split(',').forEach(function (pair) {
+        var parts = pair.split('=');
+        var label = document.createElement('label');
+        label.textContent = parts[0];
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.inputMode = 'decimal';
+        input.maxLength = 17;
+        input.pattern = '-?[0-9]{1,9}([.][0-9]{1,6})?';
+        input.title = '整数最多 9 位，小数最多 6 位';
+        input.required = true;
+        input.defaultValue = parts[1];
+        input.oninput = invalidate;
+        input.onkeydown = function (e) {
+          if (e.key === 'Enter' && !e.isComposing && !active) run.click();
+        };
+        variables.set(parts[0], input);
+        label.append(input);
+        params.append(label);
+      });
+      params.append(reset);
+      pre.append(params);
+    }
+    function currentSql() {
+      var text = draft ? draft.value : code.textContent;
+      if (!variables.size) return text;
+      var used = new Set();
+      if (/\$[a-zA-Z0-9_]*\$|[a-zA-Z0-9_]\$/.test(text)) throw Error('请使用独立的 $name');
+      text = text.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|\$[a-zA-Z_][a-zA-Z0-9_]*/g, function (token) {
+        if (token.charAt(0) !== '$') {
+          if (/\$[a-zA-Z_]/.test(token)) throw Error('参数不能位于引号或注释内');
+          return token;
+        }
+        var input = variables.get(token.slice(1));
+        if (!input) throw Error('未声明的参数 ' + token);
+        if (!/^-?[0-9]{1,9}(?:\.[0-9]{1,6})?$/.test(input.value)) {
+          input.reportValidity();
+          throw Error(token + ' 请输入数字，整数最多 9 位，小数最多 6 位');
+        }
+        used.add(token);
+        return '(' + input.value + ')';
+      });
+      if (used.size !== variables.size) throw Error('草稿缺少参数，请检查 $name 或重置草稿');
+      return text;
+    }
     pre.museumCurrentSql = currentSql;
     function invalidate() {
       if (active) active.abort();
@@ -206,11 +261,12 @@
         });
       }
       try {
+        var query = currentSql();
         var module = await loadSql(controller.signal, status);
         var group = pre.dataset.museumDataset;
         var expected = pre.dataset.museumExpectError === 'duplicate-key';
         var options = group || expected ? {museumDataset:group, expectError:pre.dataset.museumExpectError} : null;
-        var result = await module.execute(currentSql(), options, function () {
+        var result = await module.execute(query, options, function () {
           status.textContent = 'DuckDB-Wasm 正在执行…';
         }, controller.signal, function (message) { status.textContent = message; });
         var steps = result.results || [result];
@@ -286,7 +342,9 @@
     copy.setAttribute('aria-live', 'polite');
     copy.onclick = function () {
       // textContent preserves the authored text even while hidden or wrapped.
-      var text = pre.museumCurrentSql ? pre.museumCurrentSql() : code.textContent;
+      var text;
+      try { text = pre.museumCurrentSql ? pre.museumCurrentSql() : code.textContent; }
+      catch (_) { feedback(false); return; }
       function feedback(ok) {
         copy.textContent = ok ? '已复制' : '复制失败';
         copy.setAttribute('aria-label', ok ? '已复制代码' : '复制失败，请重试');
