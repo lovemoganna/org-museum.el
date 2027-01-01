@@ -1,4 +1,4 @@
-"""Run the M01–M11 review on a local export. Arguments: article URL and source Org path."""
+"""Run the M01–M14 review on a local export. Arguments: article URL and source Org path."""
 import os
 import subprocess
 import sys
@@ -18,7 +18,7 @@ def audit(url, source):
         plain = browser.new_page(java_script_enabled=False)
         plain.goto(url, wait_until='domcontentloaded')
         org = source.read_text(encoding='utf8')
-        for i in range(1, 12):
+        for i in range(1, 15):
             key = f'M{i:02}'
             section = org.split('* ' + key + ' ', 1)[1].split('\n* ', 1)[0]
             body = plain.locator('#text-' + key.lower()).inner_text()
@@ -35,10 +35,10 @@ def audit(url, source):
                 assert field in body, (key, field)
             assert field.startswith('已验证'), key
         browser.close()
-    print('PASS M01–M11: sample, answer and status survive without JS', flush=True)
-    for name in ('m03_m04', 'm07', 'm08', 'm09', 'm10', 'm11'):
+    print('PASS M01–M14: sample, answer and status survive without JS', flush=True)
+    for name in ('m03_m04', 'm07', 'm08', 'm09', 'm10', 'm11', 'm12_m14'):
         args = [sys.executable, str(here / (name + '_browser.py')), url + '#' + name.split('_')[0]]
-        if name in ('m03_m04', 'm09'):
+        if name in ('m03_m04', 'm09', 'm12_m14'):
             args.append(str(source))
         subprocess.run(args, check=True)
 
