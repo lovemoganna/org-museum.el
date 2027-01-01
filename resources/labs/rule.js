@@ -17,6 +17,65 @@ export function evaluate(node, trace = new Map()) {
   return result
 }
 
+// One projection per node, in tree order. Only numeric/Boolean literals and
+// fixed aliases enter SQL. Names, descriptions and Org text never enter it.
+function nodes(root) {
+  return [root, ...(root.children || []).flatMap(nodes)]
+}
+const aliases = ['a', 'b', 'x', 'y']
+function literal(value, kind) {
+  if (value === null) return 'NULL'
+  if (kind === 'bool' && typeof value === 'boolean') return value ? 'TRUE' : 'FALSE'
+  if (kind === 'int' && Number.isSafeInteger(value) && value >= 0 && value <= 800000) return String(value)
+  throw Error('特征值超出已登记范围')
+}
+
+export function ruleQuery(root, samples) {
+  const all = nodes(root)
+  const leaves = all.filter(n => !n.children)
+  if (leaves.length > aliases.length || !samples.length || samples.length > 20) throw Error('超出核验规模')
+  const byId = new Map(leaves.map((n,i) => [n.id, i]))
+  function expression(n) {
+    if (n.op === 'NOT') return '(NOT ' + expression(n.children[0]) + ')'
+    if (n.op === 'AND' || n.op === 'OR') return '(' + n.children.map(expression).join(' ' + n.op + ' ') + ')'
+    if (!['=', '>=', '>', '<='].includes(n.op)) throw Error('不支持的比较')
+    const expr = '(' + aliases[byId.get(n.id)] + ' ' + n.op + ' ' + literal(n.target,n.kind) + ')'
+    if (!n.requires) return expr
+    const guard = leaves[byId.get(n.requires)]
+    if (!guard || guard.requires) throw Error('缺少前置条件')
+    return '(CASE WHEN ' + expression(guard) + ' THEN ' + expr + ' ELSE NULL END)'
+  }
+  const rows = samples.map((row,i) => '(' + [i+1,...leaves.map(n => literal(row[n.id], n.kind))].join(', ') + ')')
+  return 'SELECT id,\n  ' + all.map(expression).join(',\n  ') +
+    '\nFROM (VALUES\n  ' + rows.join(',\n  ') + '\n) AS t(id, ' + aliases.slice(0,leaves.length).join(', ') + ')\nORDER BY id;'
+}
+
+export function ruleCases(root) {
+  const leaves = nodes(root).filter(n => !n.children)
+  const facts = f => Object.fromEntries(leaves.map(n => [n.id, f(n)]))
+  const rows = [{label:'当前输入', values:facts(n => n.value)}]
+  const base = facts(n => n.op === '>' ? Math.min(30, n.target + 1) : n.target)
+  rows.push({label:'对照组 · 阈值附近', values:base})
+  for (const n of leaves) {
+    const variants = n.kind === 'bool' ? [!n.target, null] : [n.target-1,n.target,n.target+1,null]
+    for (const value of variants) {
+      if (value === base[n.id] || (value !== null && (value < 0 ||
+          (n.id === 'days' && value > 30) || (n.id === 'count' && value > 16)))) continue
+      const values = {...base, [n.id]:value}
+      for (const child of leaves) if (child.requires === n.id) values[child.id] = null
+      rows.push({label:n.name + ' → ' + display(value), values})
+    }
+  }
+  for (const branch of nodes(root).filter(n => n.op === 'OR')) {
+    if (!branch.children.every(n => n.kind === 'bool')) continue
+    const values = {...base}
+    for (const n of branch.children) values[n.id] = !n.target
+    rows.push({label:'或条件全部不满足', values})
+    rows.push({label:'或条件一项缺失，其余不满足', values:{...values, [branch.children[0].id]:null}})
+  }
+  return rows
+}
+
 function el(tag, text, cls) {
   const item = document.createElement(tag)
   if (text !== undefined) item.textContent = text
@@ -29,7 +88,7 @@ const display = x => typeof x === 'number' ? x.toLocaleString('en-US') : state(x
 // Tokenize only the generated subset. Keep the source as copyable plain text.
 function highlight(code, source) {
   if (code.dataset.ready && code.textContent === source) return
-  const tokens = /(@(?:start|end)wbs|!include|style-ink-and-signal\.puml|\b(?:AND|NOT|OR)\b|\b(?:true|false)\b|\d+|[<>]=?|=|[()]|\*+)/gu
+  const tokens = /(@(?:start|end)wbs|!include|style-ink-and-signal\.puml|\b(?:AND|NOT|OR|SELECT|CASE|WHEN|THEN|ELSE|END|FROM|VALUES|AS|ORDER|BY|NULL|TRUE|FALSE)\b|\b(?:true|false)\b|\d+|[<>]=?|=|[()]|\*+)/gu
   const fragment = document.createDocumentFragment()
   source.split(tokens).forEach((word, i) => {
     if (i % 2 === 0) fragment.append(word)
@@ -296,6 +355,102 @@ function sequenceControls(controls, data, draw) {
   }
 }
 
+function proofView(root) {
+  const box = el('details', undefined, 'rl-proof')
+  const summary = el('summary', '用 DuckDB 验证判断与反例')
+  const note = el('p', '教学模拟 · 展开每行查看输入和节点判断。反例独立改变特征，只核对逻辑，不重算原始事件，也不代表真实交易。')
+  const run = el('button','运行核验')
+  run.type = 'button'
+  const status = el('span')
+  status.setAttribute('aria-live','polite')
+  const bar = el('div',undefined,'rl-line')
+  bar.append(status, run)
+  const table = el('table')
+  const details = el('details',undefined,'rl-code')
+  const code = el('code',undefined,'language-sql')
+  const pre = el('pre')
+  const legend = el('small')
+  pre.append(code)
+  details.append(el('summary','核验查询 · DuckDB SQL'),legend,pre)
+  copyControl(code)
+  box.append(summary,note,bar)
+  let controller, query, checks
+  function clear() {
+    controller?.abort()
+    controller = null
+    run.textContent = '运行核验'
+    status.textContent = ''
+    table.replaceChildren()
+    details.remove()
+  }
+  function refresh() {
+    clear()
+    if (!box.open) return
+    const all = nodes(root)
+    const leaves = all.filter(n => !n.children)
+    const samples = ruleCases(root)
+    query = ruleQuery(root, samples.map(s => s.values))
+    legend.textContent = leaves.map((n,i) => aliases[i] + ' = ' + n.name).join(' · ') +
+      '。输出顺序：编号、最终判断，再按规则树从上到下列出子节点。'
+    highlight(code,query)
+    box.append(details)
+    if (!table.isConnected) details.before(table)
+    const header = table.createTHead().insertRow()
+    for (const label of ['模拟输入','规则树','DuckDB','节点核对']) header.append(el('th', label))
+    const body = table.createTBody()
+    checks = samples.map(({label,values},i) => {
+      const copy = structuredClone(root)
+      const list = nodes(copy)
+      for (const n of list) if (!n.children) n.value = values[n.id]
+      const trace = new Map()
+      const line = body.insertRow()
+      const description = el('details')
+      description.append(el('summary',(i+1) + ' · ' + label))
+      const facts = leaves.map(n => n.name + ' ' + display(values[n.id])).join('，')
+      description.append(el('small', facts))
+      line.insertCell().append(description)
+      line.insertCell().textContent = state(evaluate(copy, trace))
+      const db = line.insertCell(), check = line.insertCell()
+      db.textContent = check.textContent = '—'
+      return row => {
+        if (row.length !== all.length+1 || row[0] !== i+1) throw Error('核验结果形状不符')
+        db.textContent = state(row[1])
+        const diff = all.filter((n,j) => trace.get(n.id) !== row[j+1])
+        for (const [j,n] of all.entries()) {
+          description.append(el('small', (n.name || n.op) + ' · 规则树 ' + state(trace.get(n.id)) +
+            ' / SQL ' + state(row[j+1])))
+        }
+        check.textContent = diff.length ? diff.map(n => n.name || n.op).join('、') + ' 不同' : '一致'
+        return diff.length === 0
+      }
+    })
+    status.textContent = samples.length + ' 组模拟输入 · 待核验'
+  }
+  run.onclick = async () => {
+    if (controller) { refresh(); return }
+    refresh()
+    const job = controller = new AbortController()
+    run.textContent = '停止'
+    try {
+      status.textContent = '正在加载 DuckDB-Wasm…'
+      const module = window.orgMuseumLoadSql ? await window.orgMuseumLoadSql(job.signal,status) : await import('./sql.js?v=6')
+      if (controller !== job) return
+      const result = await module.execute(query,null,() => { status.textContent = '正在核验…' },
+        job.signal, msg => { status.textContent = msg })
+      if (controller !== job) return
+      if (result.rows.length !== checks.length) throw Error('核验行数不符')
+      const passed = checks.map((check,i) => check(result.rows[i])).filter(Boolean).length
+      status.textContent = passed + '/' + checks.length + ' 组全部节点一致'
+    } catch (err) {
+      if (controller === job) status.textContent = '核验未完成 · ' + err.message
+    } finally {
+      if (controller === job) { controller = null; run.textContent = '运行核验' }
+    }
+  }
+  box.ontoggle = refresh
+  return {box, clear, refresh}
+}
+
 function mount(section) {
   const original = section.cloneNode(true)
   const {title, root, scope, maximum, timeline, sequence, window:flow} = JSON.parse(section.dataset.rule)
@@ -321,6 +476,7 @@ function mount(section) {
   const updateCases = timeline && caseControls(controls, timeline, draw)
   const updateSequence = sequence && sequenceControls(controls, sequence, draw)
   const updateFlow = flow && flowControls(controls, flow, draw)
+  const proof = proofView(root)
   let previous = new Map()
   function draw(message) {
     const invalid = controls.querySelector('[aria-invalid]')
@@ -330,6 +486,7 @@ function mount(section) {
     const match = updateSequence && updateSequence(root, amount, invalid)
     const totals = updateFlow && updateFlow(root, invalid)
     if (invalid) {
+      proof.clear()
       basis.textContent = ''
       result.textContent = '暂停判断'
       reason.textContent = flow ? '交易须为 ±50000 以内的整数，金额门槛为 1–500，笔数门槛为 1–16。' : '请填写 0 至 ' + maximum + ' 的整数。' + (timeline || sequence ? '' : '清空金额表示未知。')
@@ -338,6 +495,7 @@ function mount(section) {
     const context = updateCases && updateCases(root, amount)
     const trace = new Map()
     const hit = evaluate(root, trace)
+    proof.refresh()
     if (amount.requires) {
       const active = trace.get(amount.requires) === true
       controls.querySelectorAll('[data-fact]').forEach(control => { control.disabled = !active })
@@ -464,8 +622,9 @@ function mount(section) {
   tree.replaceChildren(content)
   tree.append(basis)
   panel.append(controls, tree)
-  section.querySelector('p').after(heading, panel, reason, definitions)
+  section.querySelector('p').after(heading, panel, reason, proof.box, definitions)
   reset.onclick = () => {
+    proof.clear()
     const clean = original.cloneNode(true)
     section.replaceWith(clean)
     mount(clean)

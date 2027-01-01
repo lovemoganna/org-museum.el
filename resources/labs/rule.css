@@ -55,3 +55,15 @@
 .rule-lab .rl-history {font-size:.91em;margin:1em 0}
 .rule-lab div.rl-history {border-top:1px solid var(--rl-line);padding-top:.5em}
 .rule-lab .rl-history [aria-current] {color:var(--rl-ink);font-weight:650}
+
+.rule-lab .rl-proof {border-top:1px solid var(--rl-line);margin-top:1em;padding-top:.4em}
+.rule-lab .rl-proof table {width:100%;border-collapse:collapse;font-size:.96em}
+.rule-lab .rl-proof :is(td,th) {text-align:left;padding:.55em .4em;border-bottom:1px solid var(--rl-line)}
+.rule-lab .rl-proof tbody tr:first-child {font-weight:650;color:var(--rl-ink)}
+.rule-lab .rl-proof small {display:block;padding:.5em 1.2em}
+.rule-lab .rl-proof .rl-line button {flex-shrink:0;color:var(--rl-ink)}
+
+.rule-lab .rl-proof td details {font-size:1em;margin:0}
+.rule-lab .rl-proof td summary {padding:0;font-weight:inherit}
+.rule-lab .rl-proof td small {padding:.25em 0;font-weight:400;color:inherit}
+.rule-lab .rl-proof td:first-child {width:52%}

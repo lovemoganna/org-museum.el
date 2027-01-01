@@ -9,35 +9,56 @@
   // Resolve from the theme script, including on nested and archived articles.
   var sqlModule = document.currentScript && document.currentScript.src
     ? new URL('labs/sql.js?v=6', document.currentScript.src).href : null;
-  var readySql, importSequence = 0;
-  async function loadSql(signal, status) {
-    if (readySql) return readySql;
-    // An import cannot be cancelled by the browser. Stop waiting immediately,
-    // and use a fresh URL on retry so a stalled import cannot block the next one.
-    for (var attempt = 0; attempt < 2; attempt++) {
-      if (signal.aborted) throw signal.reason;
-      var url = new URL(sqlModule);
-      if (importSequence++) url.searchParams.set('attempt', String(importSequence));
-      status.textContent = attempt ? '模块加载较慢或失败，正在重试…' : '正在加载 SQL 模块…';
-      try {
-        readySql = await new Promise(function (resolve, reject) {
-          var timer = setTimeout(function () { finish(reject, Error('加载超时')); }, attempt ? 30000 : 12000);
-          function cancel() { finish(reject, signal.reason); }
-          function finish(callback, value) {
-            clearTimeout(timer);
-            signal.removeEventListener('abort', cancel);
-            callback(value);
-          }
-          signal.addEventListener('abort', cancel, {once:true});
-          import(url.href).then(function (m) { finish(resolve, m); }, function (e) { finish(reject, e); });
-        });
-        return readySql;
-      } catch (error) {
-        if (signal.aborted) throw error;
-        if (attempt) throw Error('SQL 模块加载失败，请检查网络后再次点击运行。');
+  var readySql, pendingSql, importSequence = 0;
+  // Share only module downloads. Each run still owns its worker and database.
+  function loadSql(signal, status) {
+    if (signal.aborted) return Promise.reject(signal.reason);
+    if (readySql) return Promise.resolve(readySql);
+    return new Promise(function (resolve, reject) {
+      var batch = pendingSql || (pendingSql = {clients:new Set(), attempts:0, failures:0});
+      function cancel() { finish(null, signal.reason); }
+      function finish(module, error) {
+        signal.removeEventListener('abort', cancel);
+        batch.clients.delete(client);
+        if (!batch.clients.size) {
+          clearTimeout(batch.timer);
+          pendingSql = null;
+        }
+        if (module) resolve(module); else reject(error);
       }
-    }
+      function fail() {
+        var error = Error('SQL 模块加载失败，请检查网络后再次点击运行。');
+        batch.clients.forEach(function (c) { c.finish(null, error); });
+      }
+      function start() {
+        clearTimeout(batch.timer);
+        batch.attempts++;
+        var url = new URL(sqlModule);
+        if (importSequence++) url.searchParams.set('attempt', String(importSequence));
+        batch.message = batch.attempts === 1 ? '正在加载 SQL 模块…' : '模块加载较慢或失败，正在重试…';
+        batch.clients.forEach(function (c) { c.status.textContent = batch.message; });
+        // At 12 s start a second request. The first can still win until the
+        // overall deadline. Never retry execution or wake a cancelled client.
+        batch.timer = batch.attempts === 1 ? setTimeout(start, 12000) : setTimeout(fail, 30000);
+        import(url.href).then(function (module) {
+          readySql = module;
+          batch.clients.forEach(function (c) { c.finish(module); });
+        }, function () {
+          if (!batch.clients.size) return;
+          batch.failures++;
+          if (batch.attempts === 1) start();
+          else if (batch.failures === 2) fail();
+        });
+      }
+      var client = {finish:finish, status:status};
+      batch.clients.add(client);
+      signal.addEventListener('abort', cancel, {once:true});
+      if (batch.attempts) status.textContent = batch.message;
+      else start();
+    });
   }
+
+  window.orgMuseumLoadSql = loadSql;
 
   function attachSqlRunner(pre, code, copy) {
     var run = document.createElement('button');
@@ -2154,7 +2175,7 @@
     var tables=Array.from(scope.querySelectorAll('table'));
     if(scope.matches&&scope.matches('table'))tables.unshift(scope);
     tables.forEach(function(table){
-      if(table.closest('.museum-query-output')||table.dataset.museumTableCopy==='1'||!table.closest('.article-container,.museum-md,.related-paper,.related-full')||table.parentElement.closest('table'))return;
+      if(table.closest('.museum-query-output,.rl-proof')||table.dataset.museumTableCopy==='1'||!table.closest('.article-container,.museum-md,.related-paper,.related-full')||table.parentElement.closest('table'))return;
       table.dataset.museumTableCopy='1';
       var scroll=table.closest('.museum-table-scroll');
       if(!scroll){scroll=document.createElement('section');scroll.className='museum-table-scroll';scroll.tabIndex=0;scroll.setAttribute('aria-label','表格，可横向滚动');table.before(scroll);scroll.append(table);}

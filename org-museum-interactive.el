@@ -1294,5 +1294,34 @@
       (insert "#+MUSEUM_RULE: " key "\n"))
     (message "规则校验通过 %s" key)))
 
+;;;###autoload
+(defun org-museum-rule-check (&optional all)
+  "Cross-check the current Org rule with native DuckDB, or all rules with prefix."
+  (interactive "P")
+  (let* ((case-fold-search t)
+         (key (unless all
+                (save-excursion
+                  (beginning-of-line)
+                  (unless (looking-at "[ \t]*#\\+MUSEUM_RULE:[ \t]*\\([a-z][a-z0-9_]*\\)[ \t]*$")
+                    (user-error "请将光标放在 MUSEUM_RULE 行，或用 C-u 核对全部规则"))
+                  (match-string-no-properties 1))))
+         (script (expand-file-name "../test/rule_sql_oracle.py"
+                                   (file-name-directory org-museum--preview-script)))
+         (coding-system-for-read 'utf-8-unix)
+         (coding-system-for-write 'utf-8-unix))
+    (when key (org-museum-rule key))
+    (let ((result (get-buffer-create "*Museum 规则核验*")))
+      (with-current-buffer result
+        (let ((inhibit-read-only t))
+          (erase-buffer)
+          (insert "本地 DuckDB · 核对已保存的注册表、Org 反例与自动边界样本\n\n")
+          (unless (zerop (apply #'call-process
+                                (or (bound-and-true-p org-museum-source-sync-python) "python")
+                                nil '(t t) nil "-X" "utf8" script (and key (list key))))
+            (insert "\n未通过，请检查上方差异和本地 Python DuckDB、Node 环境。"))
+          (goto-char (point-min))
+          (special-mode)))
+      (display-buffer result))))
+
 (provide 'org-museum-interactive)
 ;;; org-museum-interactive.el ends here
