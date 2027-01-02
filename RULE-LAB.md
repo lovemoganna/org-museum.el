@@ -135,10 +135,30 @@ resources/labs/m11.org 的 events 表为状态来源。只支持 12 月、1 至 
 #+end_src
 ```
 
-同一规则每篇文章只出现一次。标题、原子、组合和图形必须与登记的业务语义一致，数字仍需通过教学边界与反例校验。M07 和 M08 要求同一标题下已有相符的原始样本与预期。已审核的局部本体模型索引保留单行引用和原有复核流程。新增业务语义先登记和审核，不能通过代码块执行任意 Lisp。
+同一规则每篇文章只出现一次。标题、原子、组合和图形必须与登记的业务语义一致，数字仍需通过教学边界与反例校验。M07 和 M08 要求同一标题下已有相符的原始样本与预期。已审核的局部本体模型索引保留单行引用和原有复核流程。新原子和新作用域先登记和审核。已有作用域内的独立组合使用下方流程。
 
 ### 本地复验
 
 - 运行 `python -m unittest discover -s test -p "test_*rule*.py"`。
 - 运行 `emacs -Q --batch -L . -l test/org-museum-interactive-test.el -f ert-run-tests-batch-and-exit`。
 - 在隔离笔记副本中将 identity-fraud 的 withdrawal 引用换成生成的模板，将阈值设为 21000。对该副本执行完整构建后，运行 `python test/inline_browser.py <构建目录>`。该用例使用特定阈值，不能直接对默认文章执行。
+
+## 从已登记原子自由组合
+
+在正文空行按 `C-u M-x org-museum-rule-inline`，选择同一业务范围的模板。系统为标题加上“自拟”，避免修改已审核规则。修改名称和条件后，在块内运行 `M-x org-museum-rule-inline` 即可预览。原子定义可通过 `M-x org-museum-rule-atoms` 查阅。
+
+以局部本体模型 M11 为例，以下派生问题可核对第 7 天和第 8 天的差异。
+
+```org
+#+begin_src lisp :museum interactive :eval never
+(七日内仍未结
+  (AND
+    (= 案件未结 true)
+    (NOT (> 已过天数 7))))
+#+end_src
+```
+
+- 保留登记标题时沿用原有审核、样本和反例。使用新标题时只验证特征层，输入初值取比较常量。不会继承原始记录、时间线和回测标签。标题在同一篇文章中须唯一。
+- 同一范围内可组合 AND、OR、NOT，最多 6 层、4 个不同原子，每个原子只出现一次。布尔条件用 =，数值沿用登记比较符和单位。需要前置条件时，最外层 AND 的第一项须确认该前提为真。不能从自由文本判断业务意图是否合理，仍需作者审阅。
+- 新图在 Emacs 预览和发布时用 Java 与 PlantUML 1.2025.2 本地生成。可用 MUSEUM_PLANTUML_JAR 指向受信版本，默认读取引擎上级的 .utils/plantuml/plantuml.jar。渲染器只接收程序生成的 WBS 并嵌入本地 Ink and Signal 样式。旧图不需要 Java。
+- 复验用例见 test/test_composed_rule.py。M08 对照同账户同币种前序充值与 30 分钟边界，M10 对照币种、99、100 与空值，M11 对照未结、7、8、9 天。另有 M11 取反、提币上下文中的登录组合和窗口双阈值派生例。可在隔离副本的 identity-fraud 文中追加六个测试块，完整导出后运行 python test/composition_browser.py 构建目录。

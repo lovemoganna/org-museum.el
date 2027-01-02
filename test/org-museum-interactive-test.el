@@ -579,6 +579,23 @@
       (should-error (org-museum-rule-inline) :type 'user-error)
       (should-not (buffer-live-p preview)))))
 
+(ert-deftest museum-rule-free-composition ()
+  (with-temp-buffer
+    (org-mode)
+    (cl-letf (((symbol-function 'org-museum--choose-rule) (lambda () "m11")))
+      (let ((current-prefix-arg '(4)))
+        (call-interactively #'org-museum-rule-inline)))
+    (should (looking-at-p "(自拟案件超时未结"))
+    (when (getenv "MUSEUM_PLANTUML_JAR")
+      (search-forward "(> 已过天数 7)")
+      (replace-match "(NOT (> 已过天数 7))")
+      (cl-letf (((symbol-function 'display-buffer) #'ignore))
+        (org-museum-rule-inline))
+      (with-current-buffer org-museum--inline-preview-buffer
+        (should (search-forward "不满足" nil t))
+        (should (search-forward "DuckDB 一致" nil t))
+        (kill-buffer)))))
+
 (ert-deftest museum-rule-inline-protect-content ()
   (dolist (text '("普通段落" "#+begin_src lisp\n\n#+end_src" "#+begin_example\n\n#+end_example"))
     (with-temp-buffer

@@ -1286,8 +1286,9 @@
 ;;;###autoload
 (defun org-museum-rule-inline (&optional key)
   "Insert KEY on a blank Org line, or check and preview the current Lisp rule.
+With a prefix, start an independent composition from the selected template.
 The marked block is parsed as data by the publisher.  Babel is never invoked."
-  (interactive)
+  (interactive (list (when current-prefix-arg 'compose)))
   (unless (derived-mode-p 'org-mode) (user-error "请在 Org 正文使用"))
   (save-restriction
     (widen)
@@ -1303,6 +1304,8 @@ The marked block is parsed as data by the publisher.  Babel is never invoked."
         (org-museum--inline-rule-preview))
        ((save-excursion (beginning-of-line) (looking-at-p "[ \t]*$"))
         (barf-if-buffer-read-only)
+        (when (eq key 'compose)
+          (setq key (concat "custom_" (org-museum--choose-rule))))
         (setq key (or key (org-museum--choose-rule)))
         (unless (and key (string-match-p "\\`[a-z][a-z0-9_]*\\'" key))
           (user-error "无效的规则标识"))
@@ -1313,7 +1316,9 @@ The marked block is parsed as data by the publisher.  Babel is never invoked."
               (insert "\n"))
             (save-excursion (insert block "\n"))
             (forward-line 1))
-          (message "修改规则后，在块内再次运行 M-x org-museum-rule-inline 校验并预览")))
+          (message (if (string-prefix-p "custom_" key)
+                       "修改自拟标题和条件，在块内再次运行 M-x org-museum-rule-inline 核验"
+                     "再次运行 M-x org-museum-rule-inline 核验。新组合可在空行用 C-u M-x org-museum-rule-inline"))))
        (t (user-error "请在正文空行插入，或在交互规则块内预览"))))))
 
 (defun org-museum-rule-atoms ()

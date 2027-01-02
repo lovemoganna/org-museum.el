@@ -107,6 +107,45 @@ def case_history(rows, observe):
     return dict(observe=observe, cases=cases)
 
 
+def parse_expression(expr, title, atoms, *, complete=True):
+    """Parse data only, with exactly the same operators for every authoring path."""
+    tokens = re.findall(r"[^()\s]+|[()]", expr)[::-1]
+    used = set()
+
+    def take(expected=None):
+        require(tokens, "缺少条件或右括号")
+        word = tokens.pop()
+        require(expected is None or word == expected, f"预期 {expected}，读到 {word}")
+        return word
+
+    def parse(depth):
+        require(depth <= 6, "嵌套过深")
+        take("(")
+        op = take()
+        if op in ("AND", "OR", "NOT"):
+            children = []
+            while tokens and tokens[-1] == "(":
+                children.append(parse(depth+1))
+            require(len(children) == 1 if op == "NOT" else len(children) >= 2, op + " 子项数量不符")
+            node = dict(op=op, children=children, id=op + "-" + "-".join(sorted(c["id"] for c in children)))
+        else:
+            name = take()
+            require(name in atoms and name not in used, "未登记或重复引用 " + name)
+            used.add(name)
+            atom = atoms[name]
+            require(op == ({"days": ">", "amount": ">=", "count": ">=", "minutes": "<="}.get(atom["id"], "=")), f"{name} 不支持 {op}")
+            node = dict(op=op, target=literal(take(), atom["kind"]), **atom)
+        take(")")
+        return node
+
+    take("(")
+    take(title)
+    root = parse(1)
+    take(")")
+    require(not tokens and (not complete or used == set(atoms)), "多余内容或缺少必要原子")
+    return root
+
+
 def compile_rule(source, ref="withdrawal", *, catalog=None):
     catalog = registry() if catalog is None else catalog
     require(ref in catalog, "未登记的规则引用")
@@ -146,40 +185,7 @@ def compile_rule(source, ref="withdrawal", *, catalog=None):
         atoms[atom["name"]] = record
     blocks = re.findall(r"^#\+begin_src lisp :eval never\n(.*?)^#\+end_src$", source, re.M | re.S)
     require(len(blocks) == 1 and len(blocks[0]) <= 1024, "需要一个受限 Lisp 块")
-    tokens = re.findall(r"[^()\s]+|[()]", blocks[0])[::-1]
-    used = set()
-
-    def take(expected=None):
-        require(tokens, "缺少条件或右括号")
-        word = tokens.pop()
-        require(expected is None or word == expected, f"预期 {expected}，读到 {word}")
-        return word
-
-    def parse(depth):
-        require(depth <= 6, "嵌套过深")
-        take("(")
-        op = take()
-        if op in ("AND", "OR", "NOT"):
-            children = []
-            while tokens and tokens[-1] == "(":
-                children.append(parse(depth+1))
-            require(len(children) == 1 if op == "NOT" else len(children) >= 2, op + " 子项数量不符")
-            node = dict(op=op, children=children, id=op + "-" + "-".join(sorted(c["id"] for c in children)))
-        else:
-            name = take()
-            require(name in atoms and name not in used, "未登记或重复引用 " + name)
-            used.add(name)
-            atom = atoms[name]
-            require(op == ({"days": ">", "amount": ">=", "count": ">=", "minutes": "<="}.get(atom["id"], "=")), f"{name} 不支持 {op}")
-            node = dict(op=op, target=literal(take(), atom["kind"]), **atom)
-        take(")")
-        return node
-
-    take("(")
-    take(title)
-    root = parse(1)
-    take(")")
-    require(not tokens and used == set(atoms), "多余内容或缺少必要原子")
+    root = parse_expression(blocks[0], title, atoms)
     amount = next(a for a in atoms.values() if a["id"] == metric)
     guard = amount.get("requires")
     if guard:
@@ -306,15 +312,67 @@ def load(key):
 
 
 def template(key):
-    return "#+begin_src lisp :museum interactive :eval never\n" + views(load(key))[0] + "\n#+end_src"
+    custom = key.startswith("custom_")
+    rule = load(key.removeprefix("custom_"))
+    if custom:
+        rule["title"] = "自拟" + rule["title"]
+    return "#+begin_src lisp :museum interactive :eval never\n" + views(rule)[0] + "\n#+end_src"
+
+
+def compose(expr, title, catalog):
+    """Resolve a new title against one reviewed scope. No implicit joins."""
+    require(NAME.fullmatch(title), "自定义标题须以汉字开头，仅含汉字、字母、数字")
+    names = set(re.findall(r"\(\s*(?:=|>=|<=|>)\s+([^()\s]+)", expr))
+    require(1 <= len(names) <= 4, "请使用 1–4 个登记原子")
+    candidates = {}
+    for _, scope, roles, maximum in catalog.values():
+        if names <= {atom["name"] for atom in roles.values()}:
+            candidates[tuple(scope), maximum] = roles
+    require(len(candidates) == 1, "未登记或跨范围原子，请核对主体、粒度、时间和单位")
+    ((scope, maximum), roles), = candidates.items()
+    atoms = {a["name"]: dict(a, value=None) for a in roles.values()}
+    root = parse_expression(expr, title, atoms, complete=False)
+    require("children" in root, "请用 AND、OR 或 NOT 组合条件")
+
+    def leaves(node):
+        if "children" not in node:
+            yield node
+        else:
+            for child in node["children"]:
+                yield from leaves(child)
+
+    items = list(leaves(root))
+    require(len(items) <= 4, "最多四个不同原子")
+    numeric = [n for n in items if n["kind"] == "int"]
+    require(len(numeric) <= 2, "最多两个数值条件")
+    if len(numeric) == 1 and numeric[0]["id"] == "count":
+        maximum = 16
+    for atom in items:
+        guard = atom.get("requires")
+        if guard:
+            first = root["children"][0]
+            require(root["op"] == "AND" and first["id"] == guard and first.get("target") is True,
+                    "最外层 AND 必须先确认" + roles[guard]["name"])
+        if atom["kind"] == "int":
+            cap = 16 if atom["id"] == "count" else maximum
+            require(0 <= atom["target"] <= cap, f'{atom["name"]}须在 0–{cap} {atom["unit"]} 内')
+        # Start from explicit synthetic facts, not a precomputed decision.
+        atom["value"] = atom["target"]
+    root.update(generic=True, maximum=maximum)
+    return dict(v=1, key="custom_" + hashlib.sha256(title.encode()).hexdigest()[:16],
+                title=title, scope=list(scope), root=root, maximum=maximum, generic=True,
+                intro="自定义教学组合。初始输入取比较值，仅核验特征逻辑，不代表真实记录或业务结论。")
 
 
 def inline_rule(expr):
-    """Only specialize reviewed lessons. No Babel, reader or expression evaluation."""
+    """Retain reviewed lessons and allow new names over reviewed atoms."""
     require(0 < len(expr) <= 1024, "表达式须为 1–1024 字符")
     match = re.match(r"\s*\(\s*([^\s()]+)", expr)
     catalog = registry()
     keys = [k for k, spec in catalog.items() if match and spec[0] == match[1]]
+    require(match, "缺少规则标题")
+    if not keys:
+        return compose(expr, match[1], catalog)
     require(len(keys) == 1, "需要唯一登记的业务规则名称，请从模板选择")
     key = keys[0]
     baseline = load(key)
@@ -368,14 +426,22 @@ def layout(puml):
 
 
 def artwork(key, puml):
-    _, digest = layout(puml)
-    path = SOURCE.with_name(key + ".wbs.json")
-    if not path.is_file():
-        # A second lesson may reuse a previously approved diagram verbatim.
-        path = next((p for p in sorted(SOURCE.parent.glob("*.wbs.json"))
-                     if json.loads(p.read_text("utf8")).get("digest") == digest), None)
-        require(path is not None, "缺少布局，请运行 tools/render_rule_diagrams.py")
-    data = json.loads(path.read_text("utf8"))
+    source, digest = layout(puml)
+    if key.startswith("custom_"):
+        # The standalone publisher also loads this module directly by file path.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("render_rule_diagrams", Path(__file__).with_name("render_rule_diagrams.py"))
+        renderer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(renderer)
+        data = renderer.automatic(source, digest, SOURCE.with_name(STYLE))
+    else:
+        path = SOURCE.with_name(key + ".wbs.json")
+        if not path.is_file():
+            # A second lesson may reuse a previously approved diagram verbatim.
+            path = next((p for p in sorted(SOURCE.parent.glob("*.wbs.json"))
+                         if json.loads(p.read_text("utf8")).get("digest") == digest), None)
+            require(path is not None, "缺少布局，请运行 tools/render_rule_diagrams.py")
+        data = json.loads(path.read_text("utf8"))
     require(data["digest"] == digest, "图形已过期，请运行 tools/render_rule_diagrams.py")
     targets = {str(50000+i): value for i, value in enumerate(re.findall(r"[<>]=? (\d+)", puml))}
     parts = []

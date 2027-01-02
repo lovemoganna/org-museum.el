@@ -50,10 +50,48 @@ export function ruleQuery(root, samples) {
     '\nFROM (VALUES\n  ' + rows.join(',\n  ') + '\n) AS t(id, ' + aliases.slice(0,leaves.length).join(', ') + ')\nORDER BY id;'
 }
 
+// Keep every sibling neutral along a leaf's path. A single global baseline
+// can mask a changed leaf (e.g. a true sibling in a nested OR).
+function limitFor(n, maximum) {
+  return n.id === 'count' ? 16 : maximum
+}
+function contrastCases(root, leaves) {
+  const rows = []
+  function assign(n, truth, facts) {
+    if (n.children) {
+      for (const c of n.children) assign(c, n.op === 'NOT' ? !truth : truth, facts)
+    } else if (n.kind === 'bool') facts[n.id] = truth ? n.target : !n.target
+    else {
+      const delta = n.op === '>' ? Number(truth) : (n.op === '<=' ? 1 : -1) * Number(!truth)
+      facts[n.id] = Math.max(0, Math.min(limitFor(n,root.maximum), n.target + delta))
+    }
+  }
+  function visit(n, facts) {
+    if (n.children) {
+      for (const child of n.children) {
+        const context = {...facts}
+        for (const other of n.children) if (other !== child) assign(other, n.op === 'AND', context)
+        visit(child, context)
+      }
+      return
+    }
+    const variants = n.kind === 'bool' ? [true,false,null] : [n.target-1,n.target,n.target+1,null]
+    for (const value of variants) {
+      if (value !== null && n.kind === 'int' && (value < 0 || value > limitFor(n,root.maximum))) continue
+      const values = {...facts, [n.id]:value}
+      for (const leaf of leaves) if (leaf.requires && values[leaf.requires] !== true) values[leaf.id] = null
+      rows.push({label:n.name + ' → ' + display(value), values})
+    }
+  }
+  visit(root,{})
+  return rows
+}
+
 export function ruleCases(root) {
   const leaves = nodes(root).filter(n => !n.children)
   const facts = f => Object.fromEntries(leaves.map(n => [n.id, f(n)]))
   const rows = [{label:'当前输入', values:facts(n => n.value)}]
+  if (root.generic) return rows.concat(contrastCases(root,leaves))
   const base = facts(n => n.op === '>' ? Math.min(30, n.target + 1) : n.target)
   rows.push({label:'对照组 · 阈值附近', values:base})
   for (const n of leaves) {
@@ -663,7 +701,8 @@ function mount(section) {
   const [lisp, plantuml] = section.querySelectorAll('.rl-code code')
   copyControl(lisp)
   copyControl(plantuml)
-  let amount
+  const measures = nodes(root).filter(n => n.kind === 'int')
+  const [amount, count] = measures
   const panel = el('div', undefined, 'rl-panel')
   const controls = el('div')
   const result = el('strong')
@@ -703,14 +742,14 @@ function mount(section) {
     const hit = evaluate(root, trace)
     proof.refresh()
     simulation?.refresh()
-    if (amount.requires) {
+    if (amount?.requires) {
       const active = trace.get(amount.requires) === true
       controls.querySelectorAll('[data-fact]').forEach(control => { control.disabled = !active })
     }
     const changes = []
     for (const [id, value] of trace) {
       const {output, name} = labels.get(id)
-      const shown = id === amount.id && amount.requires && trace.get(amount.requires) === false ? '不适用' : state(value)
+      const shown = id === amount?.id && amount.requires && trace.get(amount.requires) === false ? '不适用' : state(value)
       const before = output.textContent
       output.textContent = shown
       const changed = previous.has(id) && before !== shown
@@ -729,9 +768,12 @@ function mount(section) {
       })
       return relevant.flatMap(evidence)
     }
-    basis.textContent = match || totals || context || (amount.requires && trace.get(amount.requires) !== true
-      ? (trace.get(amount.requires) === false ? '币种不一致，跳过金额比较。' : '币种未知，暂不能比较金额。')
-      : evidence(root).join('，') + '。')
+    let explanation = evidence(root).join('，') + '。'
+    if (amount?.requires && trace.get(amount.requires) !== true) {
+      explanation = root.generic ? explanation + amount.name + '缺少适用前提。' :
+        (trace.get(amount.requires) === false ? '币种不一致，跳过金额比较。' : '币种未知，暂不能比较金额。')
+    }
+    basis.textContent = match || totals || context || explanation
     reason.textContent = message ? message + '。' + (changes.join('，') || '各节点判断未变。') :
       '试改一项输入，观察哪些判断随之变化。'
     previous = trace
@@ -741,8 +783,8 @@ function mount(section) {
     }
     highlight(lisp, '(' + title + '\n  ' + expr(root, '  ') + ')')
     highlight(plantuml, '@startwbs\n!include style-ink-and-signal.puml\n' + diagram(root, '*') + '\n@endwbs')
-    if (flow) section.querySelectorAll('[data-count-target]').forEach(t => { t.textContent = root.children[1].target })
-    section.querySelectorAll('[data-threshold]').forEach(t => { t.textContent = amount.target })
+    if (count) section.querySelectorAll('[data-count-target]').forEach(t => { t.textContent = count.target })
+    if (amount) section.querySelectorAll('[data-threshold]').forEach(t => { t.textContent = amount.target })
   }
   function predicate(n) {
     return n.name + ' ' + (n.op === '>=' ? '≥' : n.op === '<=' ? '≤' : n.op) + ' ' + display(n.target) + (n.kind === 'int' ? ' ' + n.unit : '')
@@ -773,7 +815,7 @@ function mount(section) {
         const before = n[key]
         n[key] = value
         caption.textContent = predicate(n)
-        draw((key === 'target' ? '阈值' : n.name) + ' ' + display(before) + ' → ' + display(value))
+        draw((key === 'target' ? (measures.length > 1 && root.generic ? n.name : '') + '阈值' : n.name) + ' ' + display(before) + ' → ' + display(value))
       }
       if ((timeline || sequence) && n.kind === 'bool') return box
       if (n.kind === 'bool') {
@@ -786,14 +828,15 @@ function mount(section) {
         label.append(select)
         controls.append(label)
       } else {
-        if (n.id !== "count") amount = n
         for (const key of timeline || sequence || flow ? ['target'] : ['value','target']) {
-          const name = flow ? (n.id === 'count' ? '笔数门槛' : '金额门槛') : key === 'value' ? n.name : '规则阈值'
+          const targetLabel = measures.length > 1 ? n.name + '阈值' : '规则阈值'
+          const name = flow ? (n.id === 'count' ? '笔数门槛' : '金额门槛') : key === 'value' ? n.name : targetLabel
           const label = el('label', name + ' · ' + n.unit, 'rl-line')
           const input = el('input')
           input.type = 'number'
           input.min = flow ? 1 : 0
-          input.max = n.id === "count" ? 16 : maximum
+          input.max = limitFor(n, maximum)
+          if (root.generic) input.dataset.problem = name + '须为 0 至 ' + input.max + ' 的整数。'
           input.placeholder = '未知'
           input.value = n[key] ?? ''
           const slider = el('input')
@@ -820,7 +863,7 @@ function mount(section) {
           label.append(input)
           controls.append(label, slider)
         }
-        if (!timeline && !flow && !sequence) controls.append(el('small', '0–' + display(maximum) + ' · 清空金额表示未知'))
+        if (!timeline && !flow && !sequence) controls.append(el('small', '0–' + display(limitFor(n, maximum)) + ' · 清空' + (root.generic ? n.name : '金额') + '表示未知'))
       }
     }
     return box
