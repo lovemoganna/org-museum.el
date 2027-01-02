@@ -2175,7 +2175,7 @@
     var tables=Array.from(scope.querySelectorAll('table'));
     if(scope.matches&&scope.matches('table'))tables.unshift(scope);
     tables.forEach(function(table){
-      if(table.closest('.museum-query-output,.rl-proof')||table.dataset.museumTableCopy==='1'||!table.closest('.article-container,.museum-md,.related-paper,.related-full')||table.parentElement.closest('table'))return;
+      if(table.closest('.museum-query-output,.rl-proof,.rl-simulation')||table.dataset.museumTableCopy==='1'||!table.closest('.article-container,.museum-md,.related-paper,.related-full')||table.parentElement.closest('table'))return;
       table.dataset.museumTableCopy='1';
       var scroll=table.closest('.museum-table-scroll');
       if(!scroll){scroll=document.createElement('section');scroll.className='museum-table-scroll';scroll.tabIndex=0;scroll.setAttribute('aria-label','表格，可横向滚动');table.before(scroll);scroll.append(table);}

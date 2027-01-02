@@ -67,3 +67,16 @@
 .rule-lab .rl-proof td summary {padding:0;font-weight:inherit}
 .rule-lab .rl-proof td small {padding:.25em 0;font-weight:400;color:inherit}
 .rule-lab .rl-proof td:first-child {width:52%}
+
+.rule-lab .rl-transaction input[type=time], .rule-lab .rl-playback input {min-width:7em}
+.rule-lab .rl-event-day, .rule-lab .rl-simulation input {width:5em;text-align:right}
+.rule-lab :is(.rl-transaction,.rl-playback) {flex-wrap:wrap}
+.rule-lab .rl-simulation {border-top:1px solid var(--rl-line);padding:.4em 0}
+.rule-lab .rl-simulation small {display:block;line-height:1.65}
+.rule-lab .rl-simulation>div {overflow-x:auto}
+.rule-lab .rl-simulation table {width:100%;border-collapse:collapse;font-size:.94em;white-space:nowrap;margin:.8em 0}
+.rule-lab .rl-simulation :is(td,th) {padding:.45em .65em;text-align:right;border-bottom:1px solid var(--rl-line)}
+.rule-lab .rl-simulation :is(td,th):first-child {text-align:left}
+.rule-lab .rl-simulation .rl-metrics tbody tr:first-child {color:var(--rl-ink);font-weight:650}
+.rule-lab .rl-simulation strong {display:block;font-size:1em;margin:1.4em 0 .4em}
+.rule-lab .rl-features:not(:empty) {margin-bottom:1.3em}

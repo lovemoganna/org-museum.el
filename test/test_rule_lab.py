@@ -15,6 +15,15 @@ source = lab.SOURCE.read_text("utf-8")
 
 
 class Rules(unittest.TestCase):
+    def test_simulation_labels(self):
+        text = lab.SOURCE.with_name("m07.org").read_text("utf-8")
+        compile_sample = lambda s: lab.compile_rule(s, "m07")
+        self.assertEqual(compile_sample(text)["outcomes"][0], [600, False])
+        self.assertNotIn("outcomes", compile_sample(text.split("#+NAME: outcomes")[0]))
+        for value in ["10:00 | true", "09:59 | true", "24:00 | true", "10:01 | unknown"]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                compile_sample(text.replace("10:01 | true", value))
+
     def test_round_trip(self):
         rule = lab.load('withdrawal')
         result = lab.render(rule)

@@ -121,7 +121,7 @@ def compile_rule(source, ref="withdrawal", *, catalog=None):
         data = tables(source, ("checks",))
         keys, samples = ["matched", "minutes"], ["unknown", "unknown"]
     elif combined:
-        data = tables(source, ("checks",))
+        data = tables(source, ("checks", "outcomes") if "#+NAME: outcomes" in source else ("checks",))
         keys, samples = ["amount", "count"], ["unknown", "unknown"]
     elif metric == "days":
         data = tables(source, ("events", "checks"))
@@ -243,6 +243,16 @@ def compile_rule(source, ref="withdrawal", *, catalog=None):
     if combined:
         require({"N", "N-1"} <= {row[1] for row in cases}, "缺少笔数边界反例")
         rule["window"] = None
+        if "outcomes" in data:
+            columns, *labels = data["outcomes"]
+            require(columns == ["UTC观察时刻", "模拟需调查"] and 2 <= len(labels) <= 16, "回测标签表需 2–16 行")
+            observations = []
+            for clock, label in labels:
+                require(re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", clock), "回测时刻须为同日 UTC 时分")
+                minute = int(clock[:2])*60 + int(clock[3:])
+                require(not observations or observations[-1][0] < minute, "回测时刻须严格递增")
+                observations.append([minute, literal(label, "bool")])
+            rule["outcomes"] = observations
     if sequence:
         rule["sequence"] = None
     if timeline:

@@ -15,3 +15,15 @@
 | T-1 | N | false |
 | T | N-1 | false |
 | unknown | unknown | unknown |
+
+以下标签为教学假设，按同一账户的观察时点给出，不从规则结果反推。每个窗口单独计次。
+#+NAME: outcomes
+| UTC观察时刻 | 模拟需调查 |
+| 10:00 | false |
+| 10:01 | true |
+| 10:59 | false |
+| 11:00 | true |
+| 11:01 | false |
+| 11:20 | true |
+| 12:00 | false |
+| 12:01 | false |

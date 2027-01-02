@@ -3,6 +3,7 @@ from functools import partial
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 import sys
+import os
 from threading import Thread
 from playwright.sync_api import expect, sync_playwright
 
@@ -15,7 +16,7 @@ class Quiet(SimpleHTTPRequestHandler):
 def main(root):
     with ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(root))) as server, sync_playwright() as pw:
         Thread(target=server.serve_forever, daemon=True).start()
-        browser = pw.chromium.launch()
+        browser = pw.chromium.launch(executable_path=os.getenv('MUSEUM_TEST_CHROMIUM') or None)
         page = browser.new_page(viewport={"width": 1500, "height": 1300})
         errors, workers = [], []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -30,7 +31,7 @@ def main(root):
                 proof = lab.locator(".rl-proof")
                 before = len(workers)
                 proof.locator(":scope > summary").click(timeout=6000)
-                rows = proof.locator("tbody tr")
+                rows = proof.locator(":scope > table tbody tr")
                 rows.first.wait_for()
                 assert not errors, errors
                 count = rows.count()

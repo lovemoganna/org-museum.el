@@ -88,7 +88,7 @@ const display = x => typeof x === 'number' ? x.toLocaleString('en-US') : state(x
 // Tokenize only the generated subset. Keep the source as copyable plain text.
 function highlight(code, source) {
   if (code.dataset.ready && code.textContent === source) return
-  const tokens = /(@(?:start|end)wbs|!include|style-ink-and-signal\.puml|\b(?:AND|NOT|OR|SELECT|CASE|WHEN|THEN|ELSE|END|FROM|VALUES|AS|ORDER|BY|NULL|TRUE|FALSE)\b|\b(?:true|false)\b|\d+|[<>]=?|=|[()]|\*+)/gu
+  const tokens = /(@(?:start|end)wbs|!include|style-ink-and-signal\.puml|\b(?:AND|NOT|OR|SELECT|CASE|WHEN|THEN|ELSE|END|FROM|VALUES|AS|ORDER|BY|NULL|TRUE|FALSE|IS|WITH|LEFT|JOIN|ON|WHERE|GROUP|SUM|COUNT|MAX|MIN|FILTER|COALESCE)\b|\b(?:true|false)\b|\d+|[<>]=?|=|[()]|\*+)/gu
   const fragment = document.createDocumentFragment()
   source.split(tokens).forEach((word, i) => {
     if (i % 2 === 0) fragment.append(word)
@@ -157,9 +157,37 @@ function caseControls(controls, timeline, draw) {
     draw('观察日 → ' + calendar.textContent)
   }
   const policy = select('重开情境', ['原始记录', '起点未定', '从重开算', '从首次开启算'])
+  // The opening date is fixed at Dec 1 by the Org registry. Validate the
+  // whole chain before changing the events consumed by either evaluator.
+  for (const [key, events] of Object.entries(timeline.cases)) {
+    const fields = events.slice(1).map(([date,state]) => {
+      const row = el('label', key + ' · ' + state + '日（12 月）', 'rl-line')
+      const field = el('input', undefined, 'rl-event-day')
+      field.type = 'text'
+      field.inputMode = 'numeric'
+      field.size = 4
+      field.value = date
+      field.dataset.problem = key + ' 的日期须为 1–31 日，且开启日早于结案日，结案日早于重开日。'
+      field.oninput = () => {
+        const days = [events[0][0], ...fields.map(f => /^\d{1,2}$/.test(f.value) ? Number(f.value) : NaN)]
+        let valid = true
+        fields.forEach((f,i) => {
+          if (days[i+1] > days[i] && days[i+1] <= 31) f.removeAttribute('aria-invalid')
+          else { f.setAttribute('aria-invalid','true'); valid = false }
+        })
+        if (valid) fields.forEach((f,i) => { events[i+1][0] = days[i+1] })
+        draw(key + ' ' + state + '日 → ' + field.value)
+      }
+      row.append(field)
+      controls.append(row)
+      return field
+    })
+  }
   const summary = el('div', undefined, 'rl-history')
   controls.append(summary)
   return (root, threshold) => {
+    timeline.selected = chosen.selectedIndex
+    timeline.raw = {cases:timeline.cases, day:day.valueAsNumber, policy:policy.value}
     calendar.textContent = '12 月 ' + day.value + ' 日'
     summary.replaceChildren()
     let focus
@@ -190,15 +218,70 @@ function caseControls(controls, timeline, draw) {
 
 const clockLabel = t => [Math.floor(t/60),t%60].map(x => String(x).padStart(2,'0')).join(':')
 
+export function windowFacts(rows, start, end) {
+  let amount = 0, count = 0
+  for (const [time, value] of rows) {
+    if (time < start || time >= end) continue
+    if (value === null) return {amount:null, count:null}
+    if (value > 0) { amount += value; count++ }
+  }
+  return {amount, count}
+}
+
 function flowControls(controls, data, draw) {
   const range = el('div', undefined, 'rl-line')
+  const origin = el('input')
+  origin.type = 'time'
+  origin.required = true
+  origin.setAttribute('aria-label','窗口起点')
+  const play = el('button', '播放')
+  play.type = 'button'
+  let timer = null, session
+  function pause() {
+    clearInterval(timer)
+    timer = null
+    session?.abort()
+    session = null
+    play.textContent = '播放'
+  }
+  function move(delta) {
+    if (data.start + delta < 0 || data.end + delta > 1440) return pause()
+    data.start += delta
+    data.end += delta
+    draw('平移窗口 ' + (delta > 0 ? '+1' : '−1') + ' 分钟')
+  }
+  play.onclick = () => {
+    if (timer !== null) return pause()
+    play.textContent = '暂停'
+    // Freeze the window before starting a verification or resetting the lab.
+    session = new AbortController()
+    controls.closest('.rule-lab').addEventListener('click', event => {
+      if (event.target !== play) pause()
+    }, {capture:true,signal:session.signal})
+    timer = setInterval(() => {
+      if (!controls.isConnected || document.hidden) return pause()
+      move(1)
+    }, 1000)
+  }
+  controls.addEventListener('input', pause, true)
+  origin.oninput = () => {
+    if (!origin.validity.valid) {
+      origin.dataset.problem = '请填写完整的窗口起点，最晚为 ' + origin.max + '，窗口不能跨日。'
+      origin.setAttribute('aria-invalid','true')
+    } else {
+      origin.removeAttribute('aria-invalid')
+      const width = data.end - data.start
+      data.start = origin.valueAsNumber / 60000
+      data.end = data.start + width
+    }
+    draw('窗口起点 → ' + origin.value)
+  }
   const shift = (label, delta) => {
     const button = el('button', label)
     button.type = 'button'
     button.onclick = () => {
-      data.start += delta
-      data.end += delta
-      draw('平移窗口 ' + (delta > 0 ? '+1' : '−1') + ' 分钟')
+      pause()
+      move(delta)
     }
     return button
   }
@@ -215,48 +298,72 @@ function flowControls(controls, data, draw) {
     data.end = data.start + width.valueAsNumber
     draw('窗口长度 → ' + width.value + ' 分钟')
   }
-  controls.append(range, size, width)
+  const playback = el('div', undefined, 'rl-line rl-playback')
+  const startLabel = el('label','起点 ')
+  startLabel.append(origin)
+  playback.append(startLabel, el('small','每秒推进 1 分钟'), play)
+  controls.append(range, playback, size, width)
   const items = data.rows.map(([time, value], index) => {
-    const row = el('label', clockLabel(time), 'rl-line')
+    const row = el('div', undefined, 'rl-line rl-transaction')
+    const at = el('input')
+    at.type = 'time'
+    at.required = true
+    at.value = clockLabel(time)
+    const name = '第 ' + (index+1) + ' 笔'
+    at.setAttribute('aria-label',name + '交易时刻')
+    at.dataset.problem = name + '交易时刻须为当日 00:00 到 23:59 之间的完整分钟。'
+    at.oninput = () => {
+      if (at.validity.valid) {
+        at.removeAttribute('aria-invalid')
+        data.rows[index][0] = at.valueAsNumber / 60000
+      } else at.setAttribute('aria-invalid','true')
+      draw(name + '时刻 → ' + at.value)
+    }
     const input = el('input')
     input.type = 'number'
     input.min = -50000
     input.max = 50000
     input.value = value
-    input.setAttribute('aria-label','第 ' + (index+1) + ' 笔金额 · ' + clockLabel(time))
+    input.setAttribute('aria-label',name + '金额 · USDT')
     const status = el('small')
-    row.append(input, status)
+    row.append(at, input, status)
     controls.append(row)
     input.oninput = () => {
       if (input.validity.valid) input.removeAttribute('aria-invalid')
       else input.setAttribute('aria-invalid','true')
       data.rows[index][1] = input.value === '' ? null : input.valueAsNumber
-      draw(clockLabel(time) + ' 金额 → ' + (input.value || '未知'))
+      draw(at.value + ' 金额 → ' + (input.value || '未知'))
     }
     return status
   })
   controls.append(el('small','仅正数计入。清空金额表示未知，负数表示流出。'))
   return (root, invalid) => {
     const {start, end} = data
-    previous.disabled = start === 0
-    next.disabled = end === 1440
+    if (invalid || end === 1440) pause()
+    play.disabled = !!invalid || end === 1440
+    origin.max = clockLabel(1440 - (end - start))
+    const badStart = origin.hasAttribute('aria-invalid')
+    if (!badStart) origin.value = clockLabel(start)
+    previous.disabled = badStart || start === 0
+    next.disabled = badStart || end === 1440
+    width.disabled = badStart
     interval.textContent = '[' + clockLabel(start) + ', ' + clockLabel(end) + ')'
     width.max = Math.min(1440-start, Math.max(120,end-start))
     width.value = end-start
     size.textContent = '窗口长度 · ' + width.value + ' 分钟'
-    let sum = 0, count = 0, unknown = false
+    const {amount:sum, count} = windowFacts(data.rows, start, end)
     data.rows.forEach(([time, value], i) => {
       const state = items[i]
       if (invalid) state.textContent = '待校验'
       else if (time < start) state.textContent = '起点前'
       else if (time >= end) state.textContent = time === end ? '终点排除' : '终点后'
-      else if (value === null) { state.textContent = '未知'; unknown = true }
+      else if (value === null) state.textContent = '未知'
       else if (value <= 0) state.textContent = '非流入'
-      else { state.textContent = '计入'; sum += value; count++ }
+      else state.textContent = '计入'
     })
-    root.children[0].value = unknown ? null : sum
-    root.children[1].value = unknown ? null : count
-    return unknown ? '窗口内有缺失金额，完整合计与笔数未知。' :
+    root.children[0].value = sum
+    root.children[1].value = count
+    return sum === null ? '窗口内有缺失金额，完整合计与笔数未知。' :
       '共 ' + count + ' 笔流入，合计 ' + display(sum) + ' USDT。'
   }
 }
@@ -317,11 +424,13 @@ function sequenceControls(controls, data, draw) {
     if (!extra.disabled) deposits.push({id:'D2',time:minute(extra),
       account:scenario.selectedIndex === 2 ? null : account,
       currency:scenario.selectedIndex === 3 ? null : currency})
+    data.selected = chosen.selectedIndex
+    data.raw = {deposits, withdrawals:withdrawals.map(input => ({time:minute(input), account, currency}))}
     summary.replaceChildren()
     let focus, explanation
-    withdrawals.forEach((input,i) => {
-      const time = minute(input)
-      const match = nearestDeposit(deposits, {time,account,currency})
+    data.raw.withdrawals.forEach((withdrawal,i) => {
+      const {time} = withdrawal
+      const match = nearestDeposit(deposits, withdrawal)
       root.children[0].value = match.matched
       threshold.value = match.minutes
       const hit = evaluate(root)
@@ -355,10 +464,95 @@ function sequenceControls(controls, data, draw) {
   }
 }
 
-function proofView(root) {
+// Compare independently aggregated SQL facts before checking the predicate tree.
+function featurePlan(flow, sequence, timeline) {
+  if (flow) {
+    const {amount,count} = windowFacts(flow.rows,flow.start,flow.end)
+    return {key:'m07',data:flow,names:['流入 USDT','笔数'], labels:['当前窗口'], rows:[[amount,count]]}
+  }
+  if (sequence) {
+    const data = sequence.raw
+    const rows = data.withdrawals.map(w => {
+      const {matched,minutes} = nearestDeposit(data.deposits,w)
+      return [matched,minutes]
+    })
+    return {key:'m08',data,names:['存在前序充值','间隔分钟'], labels:rows.map((_,i) => 'W'+(i+1)),rows}
+  }
+  if (timeline) {
+    const data = timeline.raw
+    const rows = Object.values(data.cases).map(events => {
+      const {pending,days} = snapshot(events,data.day,data.policy)
+      return [pending,days]
+    })
+    return {key:'m11',data,names:['未结','已过天数'],labels:Object.keys(data.cases),rows}
+  }
+}
+
+async function verifyFeatures(plan, module, job, output) {
+  const {featureQuery} = await import('./feature-sql.js')
+  if (job.signal.aborted) return
+  const sql = featureQuery(plan.key,plan.data)
+  const block = el('details',undefined,'rl-code')
+  const pre = el('pre')
+  const code = el('code',undefined,'language-sql')
+  highlight(code,sql)
+  pre.append(code)
+  block.append(el('summary','从原始记录计算特征 · SQL'),pre)
+  copyControl(code)
+  const table = el('table')
+  const header = table.createTHead().insertRow()
+  for (const h of ['对象','特征','页面计算','DuckDB','核对']) header.append(el('th',h))
+  output.append(table,block)
+  const result = await module.execute(sql,null,undefined,job.signal)
+  if (job.signal.aborted) return
+  const body = table.createTBody()
+  let ok = result.rows.length === plan.rows.length
+  plan.rows.forEach((expected,i) => {
+    const actual = result.rows[i] || []
+    if (actual.length !== expected.length) ok = false
+    expected.forEach((value,j) => {
+      const equal = value === actual[j]
+      if (!equal) ok = false
+      const tr = body.insertRow()
+      for (const item of [plan.labels[i],plan.names[j],display(value),
+                          actual[j] === undefined ? '缺列' : display(actual[j]),equal?'一致':'不同']) {
+        tr.insertCell().textContent = item
+      }
+    })
+  })
+  if (!ok) throw Error('原始记录重算与页面特征不一致，已停止规则核验。')
+}
+
+function simulationView(flow, root, outcomes) {
+  const box = el('details',undefined,'rl-simulation')
+  box.append(el('summary','比较组合策略与调查工时 · 模拟回测'))
+  const content = el('div','正在准备模拟样本…')
+  box.append(content)
+  let render, loading
+  async function refresh() {
+    if (!box.open || box.hidden) return
+    if (render) return render()
+    if (loading) return
+    loading = true
+    try {
+      const {mountSimulation} = await import('./simulation.js')
+      content.replaceChildren()
+      render = mountSimulation(content,flow,root,outcomes,el)
+      if (box.open && !box.hidden) render()
+    } catch {
+      content.textContent = '模拟回测未加载，请关闭后重试。'
+    } finally { loading = false }
+  }
+  box.ontoggle = refresh
+  return {box,refresh}
+}
+
+function proofView(root, flow, sequence, timeline) {
   const box = el('details', undefined, 'rl-proof')
   const summary = el('summary', '用 DuckDB 验证判断与反例')
   const note = el('p', '教学模拟 · 展开每行查看输入和节点判断。反例独立改变特征，只核对逻辑，不重算原始事件，也不代表真实交易。')
+  const features = el('div',undefined,'rl-features')
+  if (flow || sequence || timeline) note.textContent = '教学模拟 · 先从当前原始记录重算特征，再核对规则树。下方边界反例单独改变特征，不代表实际业务表现。'
   const run = el('button','运行核验')
   run.type = 'button'
   const status = el('span')
@@ -373,7 +567,7 @@ function proofView(root) {
   pre.append(code)
   details.append(el('summary','核验查询 · DuckDB SQL'),legend,pre)
   copyControl(code)
-  box.append(summary,note,bar)
+  box.append(summary,note,bar,features)
   let controller, query, checks
   function clear() {
     controller?.abort()
@@ -381,6 +575,7 @@ function proofView(root) {
     run.textContent = '运行核验'
     status.textContent = ''
     table.replaceChildren()
+    features.replaceChildren()
     details.remove()
   }
   function refresh() {
@@ -435,6 +630,16 @@ function proofView(root) {
       status.textContent = '正在加载 DuckDB-Wasm…'
       const module = window.orgMuseumLoadSql ? await window.orgMuseumLoadSql(job.signal,status) : await import('./sql.js?v=6')
       if (controller !== job) return
+      const plan = featurePlan(flow,sequence,timeline)
+      if (plan) {
+        const selected = plan.rows[sequence?.selected ?? timeline?.selected ?? 0]
+        if (!selected || root.children.some((n,i) => n.value !== selected[i])) {
+          throw Error('当前规则节点与选中记录的特征不一致，已停止规则核验。')
+        }
+        status.textContent = 'DuckDB 正在从原始记录重算特征…'
+        await verifyFeatures(plan,module,job,features)
+        if (controller !== job) return
+      }
       const result = await module.execute(query,null,() => { status.textContent = '正在核验…' },
         job.signal, msg => { status.textContent = msg })
       if (controller !== job) return
@@ -453,7 +658,7 @@ function proofView(root) {
 
 function mount(section) {
   const original = section.cloneNode(true)
-  const {title, root, scope, maximum, timeline, sequence, window:flow} = JSON.parse(section.dataset.rule)
+  const {title, root, scope, maximum, timeline, sequence, window:flow, outcomes} = JSON.parse(section.dataset.rule)
   const tree = section.querySelector('.rule-tree')
   const [lisp, plantuml] = section.querySelectorAll('.rl-code code')
   copyControl(lisp)
@@ -476,7 +681,8 @@ function mount(section) {
   const updateCases = timeline && caseControls(controls, timeline, draw)
   const updateSequence = sequence && sequenceControls(controls, sequence, draw)
   const updateFlow = flow && flowControls(controls, flow, draw)
-  const proof = proofView(root)
+  const proof = proofView(root,flow,sequence,timeline)
+  const simulation = flow && outcomes && simulationView(flow,root,outcomes)
   let previous = new Map()
   function draw(message) {
     const invalid = controls.querySelector('[aria-invalid]')
@@ -489,13 +695,14 @@ function mount(section) {
       proof.clear()
       basis.textContent = ''
       result.textContent = '暂停判断'
-      reason.textContent = flow ? '交易须为 ±50000 以内的整数，金额门槛为 1–500，笔数门槛为 1–16。' : '请填写 0 至 ' + maximum + ' 的整数。' + (timeline || sequence ? '' : '清空金额表示未知。')
+      reason.textContent = invalid.dataset.problem || (flow ? '交易须为 ±50000 以内的整数，金额门槛为 1–500，笔数门槛为 1–16。' : '请填写 0 至 ' + maximum + ' 的整数。' + (timeline || sequence ? '' : '清空金额表示未知。'))
       return
     }
     const context = updateCases && updateCases(root, amount)
     const trace = new Map()
     const hit = evaluate(root, trace)
     proof.refresh()
+    simulation?.refresh()
     if (amount.requires) {
       const active = trace.get(amount.requires) === true
       controls.querySelectorAll('[data-fact]').forEach(control => { control.disabled = !active })
@@ -623,6 +830,7 @@ function mount(section) {
   tree.append(basis)
   panel.append(controls, tree)
   section.querySelector('p').after(heading, panel, reason, proof.box, definitions)
+  if (simulation) proof.box.after(simulation.box)
   reset.onclick = () => {
     proof.clear()
     const clean = original.cloneNode(true)

@@ -469,7 +469,12 @@ def inject_rule(candidate, record, assets, engine, rule):
     marker = rf"<p>\s*MuseumRuleSlotV1{key}\s*</p>"
     if len(re.findall(marker, doc)) != 1 or "</head>" not in doc:
         raise Invalid("org: 规则引用须独立成段 " + record["path"])
-    for name in ("rule.js", "rule.css"):
+    files = ["rule.js", "rule.css"]
+    if any(rule.get(k) for k in ("window", "sequence", "timeline")):
+        files.append("feature-sql.js")
+    if rule.get("outcomes"):
+        files.append("simulation.js")
+    for name in files:
         shutil.copyfile(engine / "resources/labs" / name, assets / name)
     prefix = Path(os.path.relpath(assets, page.parent)).as_posix()
     head = (f'<link rel="stylesheet" href="{prefix}/rule.css">\n'
