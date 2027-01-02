@@ -17,6 +17,16 @@ def note(note_id="note-12345678", extra=""):
             f"#+DATE: 2026-10-04\n#+FILETAGS: :sql:\n#+SOURCE: 用户提供\n"
             f"#+INGEST_ID: ingest-12345678\n\n* 问题\n{extra}\n")
 
+class GitDiagnostics(unittest.TestCase):
+    def test_hash_digits_are_not_http_status_codes(self):
+        from unittest.mock import patch
+        for message, expected in [(b"cannot lock ref: expected a403b401c", "retry"),
+                                  (b"unable to access: requested URL returned error: 403", "authentication")]:
+            with patch.object(m.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, stderr=message)):
+                with self.assertRaisesRegex(m.Invalid, expected):
+                    m.git(Path("."), "push")
+
+
 class Validation(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

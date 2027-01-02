@@ -44,7 +44,7 @@ def git(root: Path, *args: str, binary=False):
     if result.returncode:
         # Never include arbitrary content or credentials from Git diagnostics.
         error = result.stderr.decode("utf-8", "replace").lower()
-        if any(x in error for x in ("authentication", "permission denied", "403", "401")):
+        if re.search(r"authentication|permission denied|\b40[13]\b", error):
             raise Invalid("authentication: GitHub access must be restored")
         if any(x in error for x in ("could not resolve", "unable to access", "connection", "timed out")):
             raise Invalid("network: source changes remain pending")
