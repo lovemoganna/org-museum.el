@@ -462,7 +462,7 @@ def rule_lab_module():
     return module
 
 
-def inject_rule(candidate, record, assets, engine, rule):
+def inject_rule(candidate, record, assets, engine, rule, original=None):
     page = candidate / record["href"]
     doc = page.read_text("utf-8")
     key = rule["key"]
@@ -481,8 +481,10 @@ def inject_rule(candidate, record, assets, engine, rule):
             f'<script type="module" src="{prefix}/rule.js"></script>\n')
     if f'id="lab-{key}"' in doc:
         raise Invalid(f"org: lab-{key} 已被占用")
+    source_lines = original or ["#+MUSEUM_RULE: " + key]
     doc = doc.replace(f'<span class="museum-org-line">MuseumRuleSlotV1{key}</span>',
-                      f'<span class="museum-org-line">#+MUSEUM_RULE: {key}</span>')
+                      "\n".join(f'<span class="museum-org-line">{html.escape(line)}</span>'
+                                for line in source_lines))
     doc = re.sub(marker, lambda _: rule_lab_module().render(rule), doc)
     page.write_bytes(doc.replace("</head>", ("" if head in doc else head) + "</head>", 1).encode("utf-8"))
 
@@ -500,9 +502,12 @@ def inject_labs(root, engine, candidate, records):
     for record in records:
         if record["status"] != "published":
             continue
-        meta = metadata((root / record["path"]).read_text(encoding="utf-8-sig"))
-        for _, rule in meta.get("_rules", []):
-            inject_rule(candidate, record, assets, engine, rule)
+        article = (root / record["path"]).read_text(encoding="utf-8-sig")
+        meta = metadata(article)
+        for start, rule in meta.get("_rules", []):
+            stop = meta.get("_inline", {}).get(start)
+            original = article.splitlines()[start:stop+1] if stop is not None else None
+            inject_rule(candidate, record, assets, engine, rule, original)
         labs = meta.get("_labs", [])
         if not labs:
             continue
@@ -712,6 +717,7 @@ def metadata(text: str):
     blocks = []
     lines = text.splitlines()
     section = []
+    inline = None
     for index, line in enumerate(lines):
         begin = re.match(r"\s*#\+begin_(\w+)\b", line, re.I)
         end = re.match(r"\s*#\+end_(\w+)\b", line, re.I)
@@ -720,11 +726,34 @@ def metadata(text: str):
                 continue
             if begin[1].lower() == "export" and re.search(r"\shtml\b", line, re.I):
                 raise Invalid("org: raw active HTML is unsupported")
+            if begin[1].lower() == "src" and re.search(r"\s:museum\s+interactive\b", line, re.I):
+                if (blocks or drawer == "properties" or
+                        not re.fullmatch(r"#\+begin_src\s+lisp\s+:museum\s+interactive(?:\s+:eval\s+never)?\s*", line, re.I)):
+                    raise Invalid(f"第 {index+1} 行：仅支持正文 #+begin_src lisp :museum interactive")
+                if headers.get("WIKI_ID") == MODEL_INDEX:
+                    raise Invalid(f"第 {index+1} 行：已审模型库请保留 #+MUSEUM_RULE 引用")
+                inline = index
             blocks.append(begin[1].lower())
             continue
         if end:
             if blocks and end[1].lower() == blocks[-1]:
                 blocks.pop()
+                if inline is not None:
+                    if ((inline and lines[inline-1].strip()) or
+                            (index+1 < len(lines) and lines[index+1].strip()) or
+                            not re.fullmatch(r"#\+end_src\s*", line, re.I)):
+                        raise Invalid(f"第 {inline+1} 行：请独立成块，前后保留空行")
+                    try:
+                        module = rule_lab_module()
+                        rule = module.inline_rule("\n".join(lines[inline+1:index]))
+                        rules = headers.setdefault("_rules", [])
+                        if any(other["key"] == rule["key"] for _, other in rules):
+                            raise Invalid("本文已引用此规则")
+                        rules.append((inline, module.bind_example(rule, "\n".join(section))))
+                        headers.setdefault("_inline", {})[inline] = index
+                    except ValueError as exc:
+                        raise Invalid(f"第 {inline+1} 行：{exc}") from exc
+                    inline = None
             elif not blocks or blocks[-1] not in {"src", "example"}:
                 raise Invalid("org: mismatched block end")
             continue
@@ -1371,7 +1400,7 @@ def build(root: Path, engine: Path, output: Path, emacs: str):
         for path in (source / "notes").rglob("*.org"):
             rel = path.relative_to(source).as_posix()
             text = path.read_text("utf-8-sig")
-            if SQL_STAMP in text or "museum_interactive:" in text.lower() or "museum_rule:" in text.lower():
+            if SQL_STAMP in text or "museum_interactive:" in text.lower() or "museum_rule:" in text.lower() or ":museum" in text.lower():
                 lines = text.splitlines(keepends=True)
                 meta = metadata(text)
                 # ox-org removes trailing blank lines with comments. Keep source view spacing.
@@ -1379,6 +1408,9 @@ def build(root: Path, engine: Path, output: Path, emacs: str):
                     if not case["pending"]:
                         lines[case["line"]] = ""
                 for index, rule in meta.get("_rules", []):
+                    if index in meta.get("_inline", {}):
+                        for pos in range(index+1, meta["_inline"][index]+1):
+                            lines[pos] = ""
                     lines[index] = f'MuseumRuleSlotV1{rule["key"]}\n'
                 for unit, index in meta.get("_tables", {}).items():
                     # Only mark the isolated export copy. The original table remains readable.

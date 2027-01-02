@@ -114,3 +114,31 @@ resources/labs/m11.org 的 events 表为状态来源。只支持 12 月、1 至 
 - 标签是教学假设。重叠窗口分别计次，未知排除在比率和工时之外。工时为命中次数乘单次调查分钟数。模拟使用浏览器规则树，独立 DuckDB 对照在测试中执行。没有历史业务数据，不能据此认定生产策略表现。
 
 本地回归可执行 `python test/rule_sql_oracle.py`、`python test/rule_sql_browser.py SITE` 和 `python test/sql_startup.py SITE`，其中 SITE 为全站构建目录。
+
+
+## 在文章中调整教学阈值
+
+沿用登记值时，继续用 `M-x org-museum-rule` 插入单行引用。需要在文章中保留不同阈值时，使用以下流程。
+
+1. 在 Org 正文空行运行 `M-x org-museum-rule-inline`，选择已有规则。若使用独立检出，先将引擎目录加入 load-path 并加载 org-museum-interactive.el。
+2. 修改数字。在块内再次运行同一命令。只读预览会显示中文命中条件、规则树与 DuckDB 的逐节点核验统计、反例、Lisp、PlantUML 和 SQL。需要 Python、duckdb 和支持 ES 模块的 Node。命令读取当前缓冲区，校验失败时关闭过期预览。
+3. 按原流程发布。文章中的源块仅作数据读取，导出副本用实验占位符替换整个块，源码视图保留输入。普通代码块不启用实验。
+
+例如，下面的模板把事件门槛调整为 120 USDT。
+
+```org
+#+begin_src lisp :museum interactive :eval never
+(事件金额阈值
+  (AND
+    (= 币种一致 true)
+    (>= 事件金额 120)))
+#+end_src
+```
+
+同一规则每篇文章只出现一次。标题、原子、组合和图形必须与登记的业务语义一致，数字仍需通过教学边界与反例校验。M07 和 M08 要求同一标题下已有相符的原始样本与预期。已审核的局部本体模型索引保留单行引用和原有复核流程。新增业务语义先登记和审核，不能通过代码块执行任意 Lisp。
+
+### 本地复验
+
+- 运行 `python -m unittest discover -s test -p "test_*rule*.py"`。
+- 运行 `emacs -Q --batch -L . -l test/org-museum-interactive-test.el -f ert-run-tests-batch-and-exit`。
+- 在隔离笔记副本中将 identity-fraud 的 withdrawal 引用换成生成的模板，将阈值设为 21000。对该副本执行完整构建后，运行 `python test/inline_browser.py <构建目录>`。该用例使用特定阈值，不能直接对默认文章执行。

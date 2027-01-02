@@ -305,6 +305,32 @@ def load(key):
     return compile_rule(path.read_text("utf-8"), key, catalog=catalog)
 
 
+def template(key):
+    return "#+begin_src lisp :museum interactive :eval never\n" + views(load(key))[0] + "\n#+end_src"
+
+
+def inline_rule(expr):
+    """Only specialize reviewed lessons. No Babel, reader or expression evaluation."""
+    require(0 < len(expr) <= 1024, "表达式须为 1–1024 字符")
+    match = re.match(r"\s*\(\s*([^\s()]+)", expr)
+    catalog = registry()
+    keys = [k for k, spec in catalog.items() if match and spec[0] == match[1]]
+    require(len(keys) == 1, "需要唯一登记的业务规则名称，请从模板选择")
+    key = keys[0]
+    baseline = load(key)
+    # Do not splice arbitrary text into the trusted Org metadata or evidence tables.
+    require(re.fullmatch(r"[\s()\u4e00-\u9fffA-Za-z0-9<>=]+", expr), "受限表达式含非法字符")
+    source = SOURCE.with_name(key + ".org").read_text("utf8")
+    source = re.sub(r"(?ms)(^#\+begin_src lisp :eval never\n).*?(^#\+end_src$)",
+                    lambda m: m[1] + expr.strip() + "\n" + m[2], source)
+    rule = compile_rule(source, key, catalog=catalog)
+    require(layout(views(rule)[1])[1] == layout(views(baseline)[1])[1],
+            "逻辑结构与审核图不一致，请先登记新规则")
+    if rule["root"] != baseline["root"]:
+        rule["intro"] = "自定义教学阈值。调整输入，对照各节点及边界反例。命中仅表示满足当前条件。"
+    return rule
+
+
 def label(node):
     if "children" in node:
         return node["op"]
@@ -405,7 +431,18 @@ def render(rule):
 
 if __name__ == "__main__":
     import sys
-    if sys.argv[1:] == ["--list"]:
+    if sys.argv[1:2] == ["--template"]:
+        print(template(sys.argv[2]))
+    elif sys.argv[1:2] == ["--preview"]:
+        from museum_pipeline import metadata
+        from rule_preview import preview
+        meta = metadata(sys.stdin.read())
+        line = int(sys.argv[2]) - 1
+        choices = [rule for start, rule in meta.get("_rules", [])
+                   if start <= line <= meta.get("_inline", {}).get(start, -1)]
+        require(len(choices) == 1, "光标须位于交互式 Lisp 代码块")
+        print(preview(choices[0]))
+    elif sys.argv[1:] == ["--list"]:
         for key, (title, *_) in registry().items():
             print(key + "\t" + title)
     else:

@@ -552,6 +552,47 @@
     (forward-line 4)
     (should-not (org-museum--lab-overlay 'museum-warning))))
 
+(ert-deftest museum-rule-inline-author-round-trip ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "上文\n\n下文")
+    (forward-line -1)
+    (cl-letf (((symbol-function 'org-museum--choose-rule) (lambda () "withdrawal")))
+      (call-interactively #'org-museum-rule-inline))
+    (should (string-prefix-p "上文\n\n#+begin_src lisp :museum interactive :eval never\n" (buffer-string)))
+    (should (string-suffix-p "#+end_src\n\n下文" (buffer-string)))
+    (should (looking-at-p "(异常提币模式"))
+    (search-forward "20000")
+    (replace-match "21000")
+    (let ((before (buffer-string)) preview)
+      (cl-letf (((symbol-function 'display-buffer)
+                 (lambda (buffer &rest _) (setq preview buffer))))
+        (org-museum-rule-inline))
+      (should (equal before (buffer-string)))
+      (should (buffer-live-p preview))
+      (with-current-buffer preview
+        (should (derived-mode-p 'special-mode))
+        (should buffer-read-only)
+        (should (search-forward "21000" nil t))
+        (should (search-forward "DuckDB SQL" nil t)))
+      (insert "x")
+      (should-error (org-museum-rule-inline) :type 'user-error)
+      (should-not (buffer-live-p preview)))))
+
+(ert-deftest museum-rule-inline-protect-content ()
+  (dolist (text '("普通段落" "#+begin_src lisp\n\n#+end_src" "#+begin_example\n\n#+end_example"))
+    (with-temp-buffer
+      (org-mode)
+      (insert text)
+      (goto-char (point-min))
+      (when (looking-at-p "#") (forward-line 1))
+      (should-error (org-museum-rule-inline "withdrawal") :type 'user-error)
+      (should (equal text (buffer-string)))))
+  (with-temp-buffer
+    (org-mode)
+    (should-error (org-museum-rule-inline "--list") :type 'user-error)
+    (should (zerop (buffer-size)))))
+
 (ert-deftest museum-rule-insert-and-check ()
   (with-temp-buffer
     (org-mode)

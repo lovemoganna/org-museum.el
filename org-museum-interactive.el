@@ -1236,7 +1236,7 @@
         (message "直接修改数字，在声明行按 C-c C-c 复算"))
        (t (user-error "请将光标放在数值列、声明行或空行")))))
 
-(defun org-museum--rule-tool (argument &optional article)
+(defun org-museum--rule-tool (argument &optional article parameter)
   "Run the same trusted registry reader used for publishing."
   (let ((script (expand-file-name "rule_lab.py" (file-name-directory org-museum--preview-script)))
         (coding-system-for-read 'utf-8)
@@ -1246,7 +1246,8 @@
       (unless (equal 0 (apply #'call-process-region (point-min) (point-max)
                               (or (bound-and-true-p org-museum-source-sync-python) "python")
                               t '(t t) nil "-X" "utf8" script argument
-                              (when article '("--article"))))
+                              (cond (parameter (list parameter))
+                                    (article '("--article")))))
         (user-error "规则校验失败 %s" (car (last (split-string (buffer-string) "\n" t)))))
       (buffer-string))))
 
@@ -1258,6 +1259,62 @@
                   (split-string (org-museum--rule-tool "--list") "[\r\n]+" t)))
          (label (completing-read "教学规则 " choices nil t)))
     (cdr (assoc label choices))))
+
+(defvar org-museum--inline-preview-buffer nil)
+
+(defun org-museum--inline-rule-preview ()
+  "Validate the complete article and show the selected rule without evaluating Lisp."
+  (let* ((preview (if (buffer-live-p org-museum--inline-preview-buffer)
+                      org-museum--inline-preview-buffer
+                    (setq org-museum--inline-preview-buffer
+                          (generate-new-buffer "*Museum 规则预览*"))))
+         (text (condition-case err
+                   (org-museum--rule-tool
+                    "--preview" (buffer-substring-no-properties (point-min) (point-max))
+                    (number-to-string (line-number-at-pos)))
+                 (user-error
+                  (when (buffer-live-p preview) (kill-buffer preview))
+                  (signal (car err) (cdr err))))))
+    (with-current-buffer preview
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert text)
+        (goto-char (point-min))
+        (special-mode)))
+    (display-buffer preview)))
+
+;;;###autoload
+(defun org-museum-rule-inline (&optional key)
+  "Insert KEY on a blank Org line, or check and preview the current Lisp rule.
+The marked block is parsed as data by the publisher.  Babel is never invoked."
+  (interactive)
+  (unless (derived-mode-p 'org-mode) (user-error "请在 Org 正文使用"))
+  (save-restriction
+    (widen)
+    (let ((case-fold-search t))
+      (cond
+       ((org-in-block-p '("src" "example" "export"))
+        (unless (save-excursion
+                  (beginning-of-line)
+                  (or (looking-at-p "[ \t]*#\\+begin_src\\b")
+                      (re-search-backward "^[ \t]*#\\+begin_src\\b" nil t))
+                  (looking-at-p "[ \t]*#\\+begin_src[ \t]+lisp[ \t]+:museum[ \t]+interactive\\b"))
+          (user-error "请在标有 :museum interactive 的 Lisp 规则块内预览"))
+        (org-museum--inline-rule-preview))
+       ((save-excursion (beginning-of-line) (looking-at-p "[ \t]*$"))
+        (barf-if-buffer-read-only)
+        (setq key (or key (org-museum--choose-rule)))
+        (unless (and key (string-match-p "\\`[a-z][a-z0-9_]*\\'" key))
+          (user-error "无效的规则标识"))
+        (let ((block (string-trim-right (org-museum--rule-tool "--template" nil key))))
+          (atomic-change-group
+            (beginning-of-line)
+            (unless (or (bobp) (save-excursion (forward-line -1) (looking-at-p "[ \t]*$")))
+              (insert "\n"))
+            (save-excursion (insert block "\n"))
+            (forward-line 1))
+          (message "修改规则后，在块内再次运行 M-x org-museum-rule-inline 校验并预览")))
+       (t (user-error "请在正文空行插入，或在交互规则块内预览"))))))
 
 (defun org-museum-rule-atoms ()
   "Open the local curated atom and rule tables."

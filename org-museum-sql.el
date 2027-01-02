@@ -119,6 +119,7 @@
           (delete-region (1- (point)) (+ (point) (nth 3 field))))
         (when value (insert " " key " " value))))))
 
+(autoload 'org-museum-rule-inline "org-museum-interactive" nil t)
 (autoload 'org-museum-interactive-preview "org-museum-interactive" nil t)
 
 ;;;###autoload
